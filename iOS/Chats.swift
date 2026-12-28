@@ -511,6 +511,12 @@ private final class ChatsStore {
     /// The list is on screen next to the conversation (iPad).
     var sideBySide = false
 
+    /// The session to mark in the list: the last one on the way to what is open that the list has. A subagent's own session
+    /// isn't there, so its parent is marked.
+    var openInList: String? {
+        path.lazy.reversed().compactMap { if case .chat(let id) = $0 { id } else { nil } }.first { id in sessions.contains { $0.id == id } }
+    }
+
     /// From the list: next to it, a session takes the place of what was open. On an iPhone it opens on top of the list.
     func open(_ route: ChatRoute) {
         guard path.last != route else { return }
@@ -1518,11 +1524,11 @@ private struct SessionListView: View {
             }.buttonStyle(.plain)
             .background {
                 // Next to the list: which one is open.
-                if store.sideBySide, store.path.first == .chat(chat.id) {
+                if store.sideBySide, store.openInList == chat.id {
                     RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.activity.opacity(0.13)).padding(.horizontal, -8)
                 }
             }
-            .accessibilityAddTraits(store.sideBySide && store.path.first == .chat(chat.id) ? .isSelected : [])
+            .accessibilityAddTraits(store.sideBySide && store.openInList == chat.id ? .isSelected : [])
             .contextMenu {
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.copyLocally(chat.title) }
                 Button("Copy session ID", systemImage: "number") { UIPasteboard.copyLocally(chat.id) }
