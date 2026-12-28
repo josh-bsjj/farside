@@ -19,7 +19,7 @@ struct PairedMac: Codable, Identifiable, Hashable, Sendable {
 protocol Secrets {
     func read(_ account: String) throws -> Data?
     func write(_ account: String, _ data: Data) throws
-    func delete(_ account: String)
+    @discardableResult func delete(_ account: String) -> Bool   // false: it may still be there
     func accounts() throws -> [String]
 }
 
@@ -48,7 +48,7 @@ struct PairingKeychain: Secrets {
         }
         guard status == errSecSuccess else { throw ConnectionError("Couldn’t save this pairing. Restart pairing on the Mac.") }
     }
-    func delete(_ account: String) { SecItemDelete(query(account) as CFDictionary) }
+    func delete(_ account: String) -> Bool { [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query(account) as CFDictionary)) }
     func accounts() throws -> [String] {
         var items: CFTypeRef?
         let status = SecItemCopyMatching(query(nil).merging([kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]) { $1 } as CFDictionary, &items)
@@ -89,6 +89,8 @@ struct Tap: Equatable, Sendable {
     private(set) var selected: String?
     /// The Keychain couldn't be read. The pairings are still there.
     private(set) var problem: String?
+    /// A change that holds until Farside closes, but couldn't be kept. It must not look saved: a rule you set would be gone.
+    var unsaved: String?
     var current: PairedMac? { all.first { $0.id == selected } }
 
     @ObservationIgnored private let secrets: Secrets
@@ -150,6 +152,12 @@ struct Tap: Equatable, Sendable {
         secrets.delete("paired-mac")
     }
 
+    /// Saves a change to a Mac that is saved already. The samples are only in memory. `what`: for telling you when it fails.
+    private func keep(_ mac: PairedMac, _ what: String?) {
+        do { if try secrets.read(Self.account(mac.id)) != nil { try save(mac) } }
+        catch { if let what { unsaved = "\(what) counts until Farside closes, but couldn’t be saved. Unlock this device and set it again." } }
+    }
+
     private func save(_ mac: PairedMac) throws {
         try secrets.write(Self.account(mac.id), try JSONEncoder().encode(mac))
         guard let data = try secrets.read(Self.account(mac.id)), let saved = try? JSONDecoder().decode(PairedMac.self, from: data),
@@ -196,9 +204,9 @@ struct Tap: Equatable, Sendable {
         guard let index = all.firstIndex(where: { $0.id == id }) else { return }
         var mac = all[index]
         mac.routes = rules.isDefault ? nil : rules
-        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) }
         all[index] = mac
-        apply(mac) // at once, also when it couldn't be saved
+        apply(mac) // at once, also when it can't be saved
+        keep(mac, "Your choice of ways to \(mac.name)")
     }
 
     /// `chosen`: by you. The name the Mac gives itself never replaces that one.
@@ -208,13 +216,13 @@ struct Tap: Equatable, Sendable {
         guard !clean.isEmpty, let index = all.firstIndex(where: { $0.id == id }), chosen || !all[index].renamed, all[index].name != clean else { return }
         var mac = all[index]
         (mac.name, mac.renamed) = (clean, chosen)
-        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) } // not for the samples, which are only in memory
         all[index] = mac
+        keep(mac, chosen ? "The new name" : nil)
     }
 
     /// Forgets one Mac and everything kept for it. The others aren't touched.
     func remove(_ id: String) {
-        secrets.delete(Self.account(id))
+        if !secrets.delete(Self.account(id)) { unsaved = "This Mac’s pairing couldn’t be deleted, so it will be back the next time you open Farside. Unlock this device and remove it again then." }
         secrets.delete(Self.remoteAccount(id))
         try? FileManager.default.removeItem(at: Self.cache(id, in: caches))
         all.removeAll { $0.id == id }

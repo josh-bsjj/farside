@@ -22,6 +22,8 @@ extension Reach {
     func label(_ mac: PairedMac, shown: Bool) -> String {
         let status = status[mac.id] ?? .unknown
         if status == .unreachable, !shown, Remote.isOn(mac.id), mac.routes?.anywhere != false { return "Not reachable directly" }
+        // Another Mac is asked only now and then: an old answer is no status.
+        if status.isConnected, !shown, !isFresh(mac.id), let last = lastContact(mac.id) { return "Answered \(last.formatted(.relative(presentation: .named)))" }
         return status.label
     }
 }
@@ -147,7 +149,7 @@ struct MacDetail: View {
                         Text(reach.label(mac, shown: mac.id == macs.selected))
                     }
                 }
-                if !status.isConnected, let last = reach.lastContact(mac.id) {
+                if !status.isConnected || !reach.isFresh(mac.id), let last = reach.lastContact(mac.id) {
                     LabeledContent("Last contact", value: last.formatted(.relative(presentation: .named)))
                 }
                 Button("Try Again", systemImage: "arrow.clockwise") { reach.check(mac.api) }.foregroundStyle(Color.ink).disabled(status == .checking)

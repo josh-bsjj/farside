@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Problem } from './aside.mjs';
-import { load, update } from './devices.mjs';
+import { load, trimOlder, update } from './devices.mjs';
 
 const single = 'local.sidecar.chat.remote', domain = 'gui/' + process.getuid(); // the one tunnel of an older helper
 const agents = join(homedir(), 'Library/LaunchAgents');
@@ -66,6 +66,7 @@ export function turnOn(file, device, phone, jobs = agent) {
     return true;
   });
   if (!on) throw new Problem('This device is no longer paired with your Mac.');
+  trimOlder(file);
   if (!jobs.start(label(device), tunnel, keys(file, device))) {
     turnOff(file, device, jobs);
     throw new Problem('macOS didn’t start the connection on your Mac. Try again.');
@@ -81,6 +82,7 @@ export function turnOff(file, device, jobs = agent) {
     delete me.remote;
   });
   end(file, device, jobs);
+  trimOlder(file);
 }
 
 /// Makes the tunnels match the paired devices: ends those of removed devices, and moves an older helper's one tunnel, whose
@@ -97,10 +99,18 @@ export function sync(file, fresh = false, jobs = agent) {
     }
     return old.length > 0;
   });
+  // The jobs first, then the devices: turning it on saves the device before its job starts, so a job in this list without a
+  // device after it is really a leftover, not one that is just being made.
+  const jobsNow = jobs.all();
   const on = load(file).devices.filter(d => d.remote && existsSync(keys(file, d.id))).map(d => d.id), tunnel = join(dirname(file), 'SidecarTunnel');
-  for (const name of jobs.all()) if (!on.some(id => label(id) === name)) name === single ? jobs.stop(name) : end(file, name.slice(single.length + 1), jobs);
-  // Key files without a job: a stop that was cut short.
-  if (existsSync(folder(file))) for (const name of readdirSync(folder(file))) if (!on.includes(name.replace(/\.json(\.next)?$/, ''))) rmSync(join(folder(file), name), { force:true });
+  for (const name of jobsNow) if (!on.some(id => label(id) === name)) name === single ? jobs.stop(name) : end(file, name.slice(single.length + 1), jobs);
+  // Key files of no device: a stop that was cut short. Under the lock, where turning it on writes its key, and by the devices
+  // of that moment.
+  if (existsSync(folder(file))) update(file, state => {
+    const mine = state.devices.filter(d => d.remote).map(d => d.id);
+    for (const name of readdirSync(folder(file))) if (!mine.includes(name.replace(/\.json(\.next)?$/, ''))) rmSync(join(folder(file), name), { force:true });
+    return false;
+  });
   const running = jobs.all();
   for (const id of on) {
     if (old.includes(id) || !running.includes(label(id))) jobs.start(label(id), tunnel, keys(file, id));

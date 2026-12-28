@@ -36,11 +36,14 @@ import UserNotifications
             }.tint(Color.ink)
                 .environment(reach).environment(push)
                 .task { await push.readAccess(); push.start() } // each launch: Apple may have a new token
+                .alert("Not Saved", isPresented: Binding(get: { macs.unsaved != nil }, set: { if !$0 { macs.unsaved = nil } }), presenting: macs.unsaved) { _ in
+                    Button("OK", role: .cancel) {}
+                } message: { Text($0) }
                 .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
                 .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected) }
-                .onChange(of: phase) {
+                .onChange(of: phase, initial: true) { // also at launch: iOS can start the app already active
                     cover(phase == .background); Remote.phase(phase)
                     if phase == .active, macs.problem != nil { macs.load() }
                     // Back on screen: every Mac at once, each on its own. The one on screen first, for its tunnel.

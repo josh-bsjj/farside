@@ -62,6 +62,16 @@ struct Interface: Equatable, Sendable {
         return nil // behind a router, or a VPN that covers it: only the connection itself tells
     }
 
+    /// Which networks this device is on, to notice another one. IPv4 addresses, and only the names of the rest: iOS changes its
+    /// IPv6 addresses now and then on the same network.
+    static func networks(_ all: [Interface]) -> String {
+        Set(all.compactMap { i in
+            let ip = i.address.lowercased()
+            if ip.hasPrefix("fe80") || ip.hasPrefix("127.") || ip == "::1" { return nil }
+            return ip.contains(":") ? i.name : "\(i.name) \(ip)"
+        }).sorted().joined(separator: ",")
+    }
+
     // Tests put made-up networks here.
     nonisolated(unsafe) static var current: @Sendable () -> [Interface] = { system() }
     private static func system() -> [Interface] {
@@ -177,6 +187,9 @@ enum Backoff {
     private static func key(_ mac: String) -> String { "mac.contact." + mac }
     func lastContact(_ mac: String) -> Date? { contact[mac] ?? defaults.object(forKey: Self.key(mac)) as? Date }
 
+    /// Whether what is known is from now. Only the Mac on screen is asked all the time.
+    func isFresh(_ mac: String, now: Date = .now) -> Bool { lastContact(mac).map { now.timeIntervalSince($0) < 120 } ?? false }
+
     /// An answer, or none, to a request that began at `began`.
     func heard(_ mac: String, _ outcome: MacStatus, began: Date) {
         guard began >= changedAt, Route.paired.withLock({ $0.contains(mac) }) else { return } // an old network's, or a removed Mac's
@@ -239,9 +252,7 @@ enum Backoff {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            // The interfaces and their addresses: another Wi-Fi, a VPN that came up.
-            let now = "\(path.status) " + Interface.current().filter { !$0.address.hasPrefix("fe80") && !$0.address.hasPrefix("127.") && $0.address != "::1" }
-                .map { $0.name + $0.address }.sorted().joined(separator: ",")
+            let now = "\(path.status) " + Interface.networks(Interface.current())
             Task { @MainActor in
                 guard let self, self.path != now else { return }
                 let first = self.path == nil
