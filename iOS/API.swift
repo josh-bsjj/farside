@@ -622,6 +622,8 @@ private actor Samples {
                       updatedAt: Date.now.ISO8601Format(), pinned: true, project: "Japan", provider: "sample", modelID: "Example model",
                       preview: .init(role: "assistant", text: "Try Higashiyama for early morning walks near the temples."),
                       context: .init(used: 84_000, total: 200_000), branchedFrom: .init(id: "three", title: "Review the spring itinerary")),
+                 Chat(id: "drafts", title: "Review Kyoto drafts", status: "idle",
+                      updatedAt: Date.now.addingTimeInterval(-60).ISO8601Format(), project: "Japan"),
                  Chat(id: "two", title: "Compare train schedules", status: "running",
                       updatedAt: Date.now.addingTimeInterval(-500).ISO8601Format(), project: "Japan",
                       effort: "high", todos: [Todo(text: "Open the rail operator timetable", status: "completed"),
@@ -641,6 +643,22 @@ private actor Samples {
                       updatedAt: Date.now.addingTimeInterval(-87000).ISO8601Format(), temporary: true,
                       preview: .init(role: "user", text: "Find a café near the station"))]
     var messages = ["four": [Message(role: "assistant", text: "There are three cafés within a five-minute walk.")],
+                    "drafts": [Message(role: "user", text: "Draft a booking inquiry, a text and a post about Kyoto."),
+                               Message(role: "assistant", text: #"""
+                               Three drafts for review:
+
+                               ```gmail-draft
+                               {"to":["stay@example.org"],"subject":"Kyoto weekend","body":"Hello,\n\nDo you have a room for two on Saturday?"}
+                               ```
+                               ```imessage-draft
+                               {"to":"Sam","messages":[{"sender":"them","message":"Where are we staying?"}],"draft":"I'm checking with the inn now.","attachments":["artifacts/map.png"]}
+                               ```
+                               ```x-tweet-draft
+                               {"profile":{"authorName":"Alex","handle":"alex"},"body":"Kyoto at sunrise. Which temple should I visit first?"}
+                               ```
+
+                               Nothing has been sent.
+                               """#)],
                     "one": (1...12).flatMap { day -> [Message] in
                         let start = Date.now.addingTimeInterval(Double(day - 13) * 180)
                         return [Message(role: "user", text: "What should I see on day \(day)?", startedAt: start.ISO8601Format()),

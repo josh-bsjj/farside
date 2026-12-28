@@ -2229,6 +2229,7 @@ private struct ChatDetailView: View {
                                 composerTextBinding.wrappedValue = draft.isEmpty ? message.text : draft + "\n\n" + message.text
                                 isComposerFocused = true
                             }
+                            .environment(\.requestDraftChanges, requestDraftChanges)
                             }
                         }
                     }
@@ -2495,6 +2496,15 @@ private struct ChatDetailView: View {
                     await store.loadHistory(for: chatID, userInitiated: false)
                 }
             }
+        }
+    }
+
+    private var requestDraftChanges: ((String) -> Void)? {
+        guard chat?.status != "archived", !isRoutineRun, chat != nil || store.childSessions[chatID] == nil else { return nil }
+        return { title in
+            let current = composerTextBinding.wrappedValue
+            composerTextBinding.wrappedValue = (current.isEmpty ? "" : current + "\n\n") + "Please revise the \(title): "
+            isComposerFocused = true
         }
     }
 
