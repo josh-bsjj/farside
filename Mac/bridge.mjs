@@ -7,7 +7,7 @@ import { closeSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { accountKey, connect, Problem } from './aside.mjs';
-import { add, label, load, phoneID, removeAll, update } from './devices.mjs';
+import { add, label, load, phoneID, removeAll, trimOlder, update } from './devices.mjs';
 import { request, status } from './refresh.mjs';
 import { sync, turnOff, turnOn } from './remote.mjs';
 import { next, running, stop } from './video.mjs';
@@ -50,7 +50,7 @@ export function invite(file, hosts, pin, account, port = 47518) {
   // A new code signs nobody out: /pair adds a device to the ones here. Another Mac account drops them all, so they
   // never see the new account's chats.
   update(file, state => {
-    if (state.account !== account) state.devices = [];
+    if (state.account !== account) { state.devices = []; trimOlder(file, true); }
     Object.assign(state, { hosts, pin, account, code:digest(code), until:Date.now() + 180000 });
   });
   return { hosts, port, pin, code };
