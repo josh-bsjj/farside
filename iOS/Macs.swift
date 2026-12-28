@@ -1,0 +1,173 @@
+import Foundation
+import Observation
+import Security
+
+/// One Mac this app is paired with. Its certificate says which Mac it is, so everything kept for it is under that
+/// fingerprint: the Keychain items, the saved session list, how to reach it (Route) and its sessions in memory. Nothing in
+/// the app looks up "the current Mac" to send something: a screen and its store hold the API of their own Mac.
+struct PairedMac: Codable, Identifiable, Hashable, Sendable {
+    var api: API
+    var name: String
+    var renamed = false   // you chose the name: the Mac's own no longer replaces it
+    var added = Date.now
+    var id: String { api.pin }
+}
+
+/// Where the pairings are kept. The app uses the Keychain; the tests use memory.
+protocol Secrets {
+    func read(_ account: String) throws -> Data?
+    func write(_ account: String, _ data: Data) throws
+    func delete(_ account: String)
+    func accounts() throws -> [String]
+}
+
+struct PairingKeychain: Secrets {
+    private func query(_ account: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.sidecar.chat.phone"]
+        q[kSecAttrAccount as String] = account
+        return q
+    }
+    // Anything but "not there" is an error: a locked Keychain must never look like an app without pairings.
+    private static let locked = ConnectionError("Couldn’t read your pairings. Unlock this device and try again.")
+
+    func read(_ account: String) throws -> Data? {
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query(account).merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else { throw Self.locked }
+        return data
+    }
+    func write(_ account: String, _ data: Data) throws {
+        // Changed in place, so there is no moment without it.
+        var status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query(account).merging([kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                        kSecValueData as String: data]) { $1 } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw ConnectionError("Couldn’t save this pairing. Restart pairing on the Mac.") }
+    }
+    func delete(_ account: String) { SecItemDelete(query(account) as CFDictionary) }
+    func accounts() throws -> [String] {
+        var items: CFTypeRef?
+        let status = SecItemCopyMatching(query(nil).merging([kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]) { $1 } as CFDictionary, &items)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let list = items as? [[String: Any]] else { throw Self.locked }
+        return list.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+}
+
+@MainActor @Observable final class Macs {
+    private(set) var all: [PairedMac] = []
+    private(set) var selected: String?
+    /// The Keychain couldn't be read. The pairings are still there.
+    private(set) var problem: String?
+    var current: PairedMac? { all.first { $0.id == selected } }
+
+    @ObservationIgnored private let secrets: Secrets
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let caches: URL
+    private static let choice = "mac.selected"
+    /// The Mac whose update channel this app uses (AppUpdate).
+    nonisolated static let updates = "mac.updates"
+
+    init(secrets: Secrets = PairingKeychain(), defaults: UserDefaults = .standard, caches: URL = .cachesDirectory) {
+        (self.secrets, self.defaults, self.caches) = (secrets, defaults, caches)
+        load()
+    }
+
+    private nonisolated static func account(_ id: String) -> String { "mac:" + id }
+    /// The keys of Connect from Anywhere (Remote.swift).
+    nonisolated static func remoteAccount(_ id: String) -> String { "anywhere:" + id }
+    /// The last session list and your drafts.
+    nonisolated static func cache(_ id: String, in folder: URL = .cachesDirectory) -> URL { folder.appending(path: "farside-saved-\(id.prefix(32)).json") }
+
+    func load() {
+        do {
+            try migrate()
+            all = try secrets.accounts().filter { $0.hasPrefix("mac:") }
+                .compactMap { try secrets.read($0).flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) } }
+                .sorted { ($0.added, $0.id) < ($1.added, $1.id) }
+            problem = nil
+            let ids = Set(all.map(\.id))
+            Route.paired.withLock { $0 = ids }
+            let last = defaults.string(forKey: Self.choice)
+            selected = all.first { $0.id == last }?.id ?? all.first?.id
+        } catch { problem = error.localizedDescription }
+    }
+
+    /// A Farside for one Mac kept its pairing under "paired-mac", its keys for Connect from Anywhere under "anywhere", and one
+    /// cache file. They move under that Mac's own names. Each old item goes only after its new one reads back the same, so
+    /// a crash in between just starts this again.
+    private func migrate() throws {
+        guard let data = try secrets.read("paired-mac"), let api = try? JSONDecoder().decode(API.self, from: data) else { return }
+        // Already there: an older Farside was installed again in between and paired anew. Its access is the newer one.
+        var mac = try secrets.read(Self.account(api.pin)).flatMap { try? JSONDecoder().decode(PairedMac.self, from: $0) }
+            ?? PairedMac(api: api, name: "My Mac")
+        mac.api = api
+        try save(mac)
+        if let keys = try secrets.read("anywhere") {
+            try secrets.write(Self.remoteAccount(mac.id), keys)
+            guard try secrets.read(Self.remoteAccount(mac.id)) == keys else { throw ConnectionError("Couldn’t move your pairing. Try again.") }
+        }
+        let old = caches.appending(path: "farside-saved.json"), new = Self.cache(mac.id, in: caches)
+        if FileManager.default.fileExists(atPath: old.path) {
+            try? FileManager.default.removeItem(at: new)
+            try? FileManager.default.moveItem(at: old, to: new)
+        }
+        if defaults.string(forKey: Self.choice) == nil { defaults.set(mac.id, forKey: Self.choice) }
+        if defaults.string(forKey: Self.updates) == nil { defaults.set(mac.id, forKey: Self.updates) }
+        secrets.delete("anywhere")
+        secrets.delete("paired-mac")
+    }
+
+    private func save(_ mac: PairedMac) throws {
+        try secrets.write(Self.account(mac.id), try JSONEncoder().encode(mac))
+        guard let data = try secrets.read(Self.account(mac.id)), let saved = try? JSONDecoder().decode(PairedMac.self, from: data),
+              saved.api == mac.api else { throw ConnectionError("Couldn’t save this pairing. Restart pairing on the Mac.") }
+    }
+
+    /// Adds a Mac you just paired with, and shows it. The same Mac again keeps its name and takes the new access.
+    func add(_ api: API, keep: Bool = true) throws {
+        var mac = all.first { $0.id == api.pin } ?? PairedMac(api: api, name: all.isEmpty ? "My Mac" : "Mac \(all.count + 1)")
+        mac.api = api
+        if keep {
+            try save(mac)
+            secrets.delete(Self.remoteAccount(mac.id)) // the Mac dropped the old pairing's way in
+        }
+        if let index = all.firstIndex(where: { $0.id == mac.id }) { all[index] = mac } else { all.append(mac) }
+        let id = api.pin
+        Route.paired.withLock { _ = $0.insert(id) }
+        select(id)
+    }
+
+    func select(_ id: String) {
+        guard all.contains(where: { $0.id == id }) else { return }
+        selected = id
+        defaults.set(id, forKey: Self.choice)
+    }
+
+    /// `chosen`: by you. The name the Mac gives itself never replaces that one.
+    func rename(_ id: String, _ name: String, chosen: Bool = true) {
+        let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(40).map(Character.init))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let index = all.firstIndex(where: { $0.id == id }), chosen || !all[index].renamed, all[index].name != clean else { return }
+        var mac = all[index]
+        (mac.name, mac.renamed) = (clean, chosen)
+        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) } // not for the samples, which are only in memory
+        all[index] = mac
+    }
+
+    /// Forgets one Mac and everything kept for it. The others aren't touched.
+    func remove(_ id: String) {
+        secrets.delete(Self.account(id))
+        secrets.delete(Self.remoteAccount(id))
+        try? FileManager.default.removeItem(at: Self.cache(id, in: caches))
+        all.removeAll { $0.id == id }
+        Route.paired.withLock { _ = $0.remove(id) }
+        API.forget(id)
+        if defaults.string(forKey: Self.updates) == id { defaults.removeObject(forKey: Self.updates) }
+        guard selected == id else { return }
+        selected = all.first?.id
+        if let selected { defaults.set(selected, forKey: Self.choice) } else { defaults.removeObject(forKey: Self.choice) }
+    }
+}

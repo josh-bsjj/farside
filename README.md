@@ -183,6 +183,17 @@ The phone still uses your Wi-Fi or Tailscale when the Mac answers there. If not,
 
 While it is on, a small program (`SidecarTunnel`) keeps running on the Mac, one for each device that has it on. Each uses about 20 MB of memory and 5 GB of internet traffic a month. Turn it off with the same switch, from anywhere; turning it on again needs the Mac's network.
 
+### Several Macs
+
+Farside can be paired with more than one Mac, each with its own Aside. Install the helper on each Mac, then add it on the phone: ••• → **Macs** → **Add a Mac**, and scan the code that Mac shows. With two or more, the name under **Sessions** says whose sessions you see; tap it to change. Farside takes each Mac's name from its System Settings; **Macs** also renames and removes them.
+
+- Each Mac has its own pairing, certificate, Connect from Anywhere keys, saved list and drafts. Removing one leaves the others as they are. A pairing made before this becomes the first Mac, without scanning again.
+- A message always goes to the Mac whose session you sent it in, also when you change to another Mac while it is on its way. Its answer waits there.
+- When a Mac is off, Farside shows its saved list and says it can't reach it. It never tries another Mac instead.
+- Connect from Anywhere has a switch for each Mac, and works for the one on screen.
+- The icon's count, and notices while Farside is in the background, are for the Mac on screen.
+- After `Uninstall.command` and a new install, a Mac has a new certificate and shows up as another Mac. Remove the old one.
+
 ### Which renewal do you need?
 
 | You | Use |
@@ -284,7 +295,7 @@ To turn off auto-renew: `node Mac/refresh.mjs uninstall`. `Uninstall.command` al
 - Private (incognito) sessions and tabs never leave the Mac, also when another session was forked from one.
 - Live view shows a page as it looks on the Mac, including anything private on it. A paired device can watch every normal web tab open in Aside, but no private (incognito) ones and no files or Aside pages. Aside hides the passwords it filled in from pictures. Farside also stops filming a tab during a step that fills in a password or takes a picture, and during every later step of a session that filled one in. It recognizes such a step by its code in Aside's log, so now and then a picture could slip through. It can't see scripts that other tools run through `aside repl` or `aside mcp`: don't watch a tab while one of them signs in there.
 - For video, the pictures lie briefly in a temporary folder on the Mac. Farside deletes it when the video ends. The phone saves neither pictures nor video.
-- The phone keeps a cache of session titles, previews and your drafts, readable only while it is unlocked. **Disconnect** deletes it. It doesn't delete a pairing file or a remembered Apple ID password for Re-sign on iPhone; deleting Farside removes the pairing file.
+- The phone keeps a cache of session titles, previews and your drafts, readable only while it is unlocked. Each Mac has its own. **Disconnect**, or removing that Mac, deletes it. It doesn't delete a pairing file or a remembered Apple ID password for Re-sign on iPhone; deleting Farside removes the pairing file.
 - Photos sent from the phone stay in `~/Library/Application Support/SidecarChat/Photos` on the Mac. They can outlast a deleted or temporary session. Removing those copies prevents Farside from redisplaying them. Phone photos appear only in the original session. Forks cannot load them.
 - Aside's databases are opened read-only. Farside never writes to them.
 - The auto-renew agent takes no input from the phone except "update now", at most once every 10 minutes. It builds only committed code that passes the tests.
@@ -296,6 +307,8 @@ To turn off auto-renew: `node Mac/refresh.mjs uninstall`. `Uninstall.command` al
 Farside/
 ├── iOS/            SwiftUI app (iOS 18)
 │   ├── Farside.swift     app entry, pairing, scanner, colors
+│   ├── Macs.swift        the paired Macs: Keychain, migration, choice
+│   ├── MacSwitcher.swift the Mac menu and the Macs screen
 │   ├── Chats.swift       session list, conversation, composer, model picker
 │   ├── Extras.swift      outputs, links, routines, memory search
 │   ├── AppUpdates.swift  the Farside App screen: signing, updates

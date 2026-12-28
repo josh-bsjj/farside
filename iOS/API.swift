@@ -173,24 +173,26 @@ struct ConnectionError: LocalizedError {
 private final class Pin: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let fingerprint: String
     init(_ fingerprint: String) { self.fingerprint = fingerprint }
-    // When each address last answered with another certificate: the Mac was set up again and needs a new pairing.
+    // When each address last answered with another certificate: the Mac was set up again and needs a new pairing. Not when
+    // it is another Mac you paired: that one just happens to be on this network.
     // Timed, so concurrent requests never clear each other's evidence and an old network's answer doesn't count.
     private let lock = NSLock()
-    private var others: [String: Date] = [:]
+    private var others: [String: (at: Date, pin: String)] = [:]
     func answeredWithOtherCertificate(_ hosts: [String], since: Date) -> Bool {
-        lock.withLock { hosts.contains { (others[$0] ?? .distantPast) >= since } }
+        let known = Route.paired.withLock { $0 }
+        return lock.withLock { hosts.contains { others[$0].map { $0.at >= since && !known.contains($0.pin) } ?? false } }
     }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
-              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
-              SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
-                .map({ String(format: "%02x", $0) }).joined() == fingerprint else {
-            if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+        let isTrust = challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
+        let trust = isTrust ? challenge.protectionSpace.serverTrust : nil
+        let leaf = trust.flatMap { SecTrustCopyCertificateChain($0) as? [SecCertificate] }?.first
+        let pin = leaf.map { SHA256.hash(data: SecCertificateCopyData($0) as Data).map { String(format: "%02x", $0) }.joined() }
+        guard let trust, let pin, pin == fingerprint else {
+            if isTrust {
                 let host = challenge.protectionSpace.host
-                lock.withLock { others[host] = .now }
+                lock.withLock { others[host] = (.now, pin ?? "") }
             }
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
@@ -203,18 +205,36 @@ private final class Pin: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
-// A found address (Bonjour or hotspot) that last reached the Mac, tried first next time. In memory only.
-private enum Hotspot { nonisolated(unsafe) static var last: String? }
+/// How to reach one Mac, by its certificate. In memory only. Two Macs never share any of it: an address, a tunnel or a
+/// video that belongs to one is never tried for the other.
+final class Route: Sendable {
+    struct State {
+        var found: String?      // the address (Bonjour or hotspot) that last reached it, tried first next time
+        var tunnelled = false   // the last request went through Connect from anywhere
+        var base: URL?          // where the last request reached it, through the tunnel or not
+        // Messages and uploads under way in the tunnel. A restart would cut them off, and then nobody knows whether they arrived.
+        var sending = 0
+    }
+    let state = OSAllocatedUnfairLock(initialState: State())
+    private static let all = OSAllocatedUnfairLock<[String: Route]>(initialState: [:])
+    static func to(_ pin: String) -> Route {
+        all.withLock { routes in
+            if let route = routes[pin] { return route }
+            let route = Route()
+            routes[pin] = route
+            return route
+        }
+    }
+    static func forget(_ pin: String) { all.withLock { $0[pin] = nil } }
+    /// The certificates of every paired Mac (Macs.swift).
+    static let paired = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+}
 
-// Connect from anywhere (iOS/Remote.swift): a port on this iPhone that leads to the Mac through iroh, or nil while it is
+// Connect from anywhere (iOS/Remote.swift): a port on this device that leads to that Mac through iroh, or nil while it is
 // off. The same certificate and token are checked there as on Wi-Fi.
 enum Tunnel {
-    nonisolated(unsafe) static var port: (@Sendable () async -> Int?)?
+    nonisolated(unsafe) static var port: (@Sendable (_ mac: String) async -> Int?)?
     nonisolated(unsafe) static var restart: (@Sendable (_ port: Int) async -> Void)?   // unless it already runs on another port
-    nonisolated(unsafe) static var used = false   // the last request went through it
-    static let base = OSAllocatedUnfairLock<URL?>(initialState: nil)   // where the last request reached the Mac, through it or not
-    // Messages and uploads under way in it. A restart would cut them off, and then nobody knows whether they arrived.
-    static let sending = OSAllocatedUnfairLock(initialState: 0)
 }
 
 // Finds the paired Mac on whatever network both are on. launchd advertises _farside._tcp (Mac/setup.mjs), and this
@@ -275,10 +295,11 @@ enum ThisDevice {
     nonisolated(unsafe) static var name = "iPhone"
 }
 
-struct API: Codable, Sendable {
+struct API: Codable, Hashable, Sendable {
     let hosts: [String]
     let port: Int
     let pin, code: String
+    var route: Route { .to(pin) }
 
     static func pair(_ raw: String) async throws -> API {
         guard raw.utf8.count < 2048,
@@ -357,7 +378,7 @@ struct API: Codable, Sendable {
     /// The video that is ready, or what comes within 10 s, and what the Mac's camera is doing. Asked several times a second,
     /// so it goes straight to where videoStart reached the Mac. An error means: start again.
     func videoNext(_ key: String) async throws -> (data: Data, state: String) {
-        guard let base = Tunnel.base.withLock({ $0 }) else { throw ConnectionError("Can’t reach the paired Mac.") }
+        guard let base = route.state.withLock({ $0.base }) else { throw ConnectionError("Can’t reach the paired Mac.") }
         var req = request(base.appendingPathComponent("chat"), body: try JSONEncoder().encode(["action": "videoNext", "path": key]))
         req.timeoutInterval = 20
         let (data, response) = try await Self.session(pin: pin, pairing: false).data(for: req)
@@ -417,6 +438,12 @@ struct API: Codable, Sendable {
     }
     func models() async throws -> [ModelChoice] { try await send("models") }
     func appStatus() async throws -> AppStatus { try await send("appStatus") }
+    /// What the Mac calls itself. A helper before several Macs answers with an error.
+    func macName() async throws -> String {
+        struct Info: Decodable { let name: String }
+        let info: Info = try await send("macInfo")
+        return info.name
+    }
     func updateApp() async throws {
         struct Queued: Decodable { let queued: Bool }
         let _: Queued = try await send("updateApp")
@@ -465,13 +492,14 @@ struct API: Codable, Sendable {
                                               photos: photos.isEmpty ? nil : photos, have: have))
         #if targetEnvironment(simulator) && DEBUG
         if hosts.isEmpty {
-            return try await Samples.shared.response(action, id: id, prompt: prompt, path: path, model: model, photos: photos)
+            return try await Samples.of(pin).response(action, id: id, prompt: prompt, path: path, model: model, photos: photos)
         }
         #endif
         let pairing = action == "pair"
         let session = Self.session(pin: pin, pairing: pairing)
         defer { if pairing { session.finishTasksAndInvalidate() } }
-        let write = !["sessions", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
+        let route = route
+        let write = !["sessions", "macInfo", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
                       "outputs", "file", "image", "links", "tabView", "videoStart", "routines", "memory", "archived", "search", "stepDetail"].contains(action)
         // Only race read-only probes. A pairing code or chat command is submitted once.
         // Returns nil when no address answered, so nothing was sent and another set of addresses may be tried.
@@ -484,8 +512,8 @@ struct API: Codable, Sendable {
                     var port: Int? = port
                     if host == nil {
                         // A head start for the direct addresses: Wi-Fi is faster and needs no relay.
-                        try await Task.sleep(for: .seconds(Tunnel.used ? 0.15 : 1.5))
-                        port = direct.withLock { $0 } ? nil : await Tunnel.port?()
+                        try await Task.sleep(for: .seconds(route.state.withLock { $0.tunnelled } ? 0.15 : 1.5))
+                        port = direct.withLock { $0 } ? nil : await Tunnel.port?(pin)
                     }
                     guard let port, let url = URL(string: "https://\(host ?? "127.0.0.1"):\(port)/") else { return nil }
                     // Always probe, even with one address: a Mac that can't be reached then fails in 5 s, not 45 s.
@@ -507,7 +535,7 @@ struct API: Codable, Sendable {
                     catch {
                         try Task.checkCancellation()
                         // Stuck, for example after a change of network, or only slow behind an upload.
-                        if host == nil, Tunnel.sending.withLock({ $0 }) == 0 { await Tunnel.restart?(port) }
+                        if host == nil, route.state.withLock({ $0.sending }) == 0 { await Tunnel.restart?(port) }
                         return nil
                     }
                 }
@@ -518,15 +546,16 @@ struct API: Codable, Sendable {
                 var req = request(base.appendingPathComponent(pairing ? "pair" : "chat"), body: body)
                 if !photos.isEmpty { req.setValue("1", forHTTPHeaderField: "X-Farside-Photos") }
                 let sending = write && base.port != port ? 1 : 0
-                Tunnel.sending.withLock { $0 += sending }
-                defer { Tunnel.sending.withLock { $0 -= sending } }
+                route.state.withLock { $0.sending += sending }
+                defer { route.state.withLock { $0.sending -= sending } }
                 do {
                     let (data, response) = try await session.data(for: req)
                     switch (response as? HTTPURLResponse)?.statusCode {
                     case 200:
-                        Tunnel.used = base.port != port
-                        Tunnel.base.withLock { $0 = base }
-                        if !Tunnel.used, let host = base.host, !hosts.contains(host) { Hotspot.last = host }
+                        route.state.withLock {
+                            ($0.tunnelled, $0.base) = (base.port != port, base)
+                            if base.port == port, let host = base.host, !hosts.contains(host) { $0.found = host }
+                        }
                         return try JSONDecoder().decode(T.self, from: data)
                     case 401: throw ConnectionError("Pairing expired. Run Pair.command on the Mac and scan a new code.")
                     case 413: throw ConnectionError("Photos are too large or the Mac helper needs an update.")
@@ -550,15 +579,20 @@ struct API: Codable, Sendable {
         }
         // First the Mac's saved addresses (and the found address that last worked). If none answers, look for the Mac
         // on this network with Bonjour, and among the Personal Hotspot's client addresses.
-        let remembered = Hotspot.last.map { [$0] } ?? []
+        let remembered = route.state.withLock { $0.found }.map { [$0] } ?? []
         let began = Date.now
         var tried = remembered + hosts.filter { !remembered.contains($0) }
         if let reply = try await attempt(tried, tunnel: !pairing) { return reply }
         try Task.checkCancellation()
         if !pairing {
-            let found = await Discovery.macs()
+            // The macOS test clients stay on loopback: the Mac they run on may have a real helper, which answers on Bonjour.
+            #if os(macOS)
+            let found: [String] = [], hotspot: [String] = []
+            #else
+            let found = await Discovery.macs(), hotspot = Self.hotspot
+            #endif
             let seen = Set(tried)
-            let next = (found + Self.hotspot).reduce(into: [String]()) { if !seen.contains($1) && !$0.contains($1) { $0.append($1) } }
+            let next = (found + hotspot).reduce(into: [String]()) { if !seen.contains($1) && !$0.contains($1) { $0.append($1) } }
             tried += next
             if let reply = try await attempt(next) { return reply }
         }
@@ -570,7 +604,7 @@ struct API: Codable, Sendable {
         if pairing {
             throw ConnectionError("Couldn’t reach your Mac. Keep it awake and retry on the same Wi-Fi, or connect both devices to Tailscale.")
         }
-        throw ConnectionError(await Tunnel.port?() == nil
+        throw ConnectionError(await Tunnel.port?(pin) == nil
             ? "Can’t reach the paired Mac. Check Wi-Fi, your VPN or your Personal Hotspot, and keep the Mac awake. For mobile data, turn on Connect from Anywhere (••• → Farside App) while you’re on your Mac’s Wi-Fi."
             : "Can’t reach the paired Mac. Check that this iPhone and the Mac are online, and keep the Mac awake.")
     }
@@ -597,6 +631,12 @@ struct API: Codable, Sendable {
         let fresh = make()
         sessions[pin] = fresh
         return fresh
+    }
+
+    /// After you remove a Mac: closes its connections and drops what was known about reaching it.
+    static func forget(_ pin: String) {
+        sessionLock.withLock { sessions.removeValue(forKey: pin) }?.invalidateAndCancel()
+        Route.forget(pin)
     }
 
     // The helper's port. The macOS test client (Tests/Client.swift) pairs on another port, because the installed
@@ -626,7 +666,16 @@ struct API: Codable, Sendable {
 #if targetEnvironment(simulator) && DEBUG
 // Camera scanning is unavailable on Simulator. Keep these examples entirely in memory.
 private actor Samples {
-    static let shared = Samples()
+    // Each sample Mac has sessions of its own.
+    private static let all = OSAllocatedUnfairLock<[String: Samples]>(initialState: [:])
+    static func of(_ pin: String) -> Samples {
+        all.withLock { macs in
+            if let mac = macs[pin] { return mac }
+            let mac = Samples()
+            macs[pin] = mac
+            return mac
+        }
+    }
     var chats = [Chat(id: "one", title: "Plan a weekend in Kyoto", status: "idle",
                       updatedAt: Date.now.ISO8601Format(), pinned: true, project: "Japan", provider: "sample", modelID: "Example model",
                       preview: .init(role: "assistant", text: "Try Higashiyama for early morning walks near the temples."),

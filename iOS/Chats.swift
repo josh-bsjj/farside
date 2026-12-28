@@ -8,18 +8,27 @@ import UserNotifications
 // MARK: - Root Entry View
 
 struct Chats: View {
-    let api: API
-    let disconnect: () -> Void
+    let mac: PairedMac
+    let macs: Macs
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var store: ChatsStore
     @State private var searchText = ""
     @State private var showDisconnectConfirmation = false
+    @State private var showMacs = false
 
-    init(api: API, disconnect: @escaping () -> Void) {
-        self.api = api
-        self.disconnect = disconnect
-        _store = State(initialValue: ChatsStore(api: api))
+    init(mac: PairedMac, macs: Macs) {
+        self.mac = mac
+        self.macs = macs
+        _store = State(initialValue: Stores.of(mac.api))
+    }
+
+    /// Forgets one Mac: its pairing, its keys, and everything saved from it. The others aren't touched.
+    static func forget(_ mac: PairedMac, _ macs: Macs) {
+        Stores.drop(mac.id)
+        AppUpdate.shared.forget(mac: mac.id)
+        Remote.forget(mac.id)
+        macs.remove(mac.id)
     }
 
     var body: some View {
@@ -32,7 +41,9 @@ struct Chats: View {
                 },
                 onRequestDisconnect: {
                     showDisconnectConfirmation = true
-                }
+                },
+                onMacs: { showMacs = true },
+                switcher: MacSwitcher(macs: macs, mac: mac) { showMacs = true }
             )
             .navigationDestination(for: ChatRoute.self) { route in
                 switch route {
@@ -47,15 +58,12 @@ struct Chats: View {
         }
         .tint(Color.ink)
         .confirmationDialog(
-            "Disconnect from Mac?",
+            macs.all.count > 1 ? "Disconnect from \(mac.name)?" : "Disconnect from Mac?",
             isPresented: $showDisconnectConfirmation,
             titleVisibility: .visible
         ) {
             Button("Disconnect", role: .destructive) {
-                store.cancelAllWork()
-                store.forgetSaved()
-                AppUpdate.shared.forget()
-                disconnect()
+                Self.forget(mac, macs)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -65,9 +73,15 @@ struct Chats: View {
                 Text("You will need to pair again to view or continue chats on this Mac.")
             }
         }
+        .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
+        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs) } }
+        .onAppear { Stores.show(store) }
         .task {
             await store.loadInitialDataIfNeeded()
             await AppUpdate.shared.refresh(api: store.api)
+        }
+        .task {
+            if !mac.renamed, let name = try? await store.api.macName() { macs.rename(mac.id, name, chosen: false) }
         }
         .task(id: listPollingKey) {
             guard scenePhase == .active, store.shouldPollSessionsList else { return }
@@ -388,6 +402,37 @@ private enum DateHelper {
 
 // MARK: - Store
 
+/// The sessions of each Mac, in memory for as long as it is paired. Showing another Mac leaves the last one's as they are:
+/// a message still on its way gets its answer there, and drafts wait. A store never changes its Mac.
+@MainActor
+private enum Stores {
+    private static var all: [String: ChatsStore] = [:]
+    private static weak var shown: ChatsStore?
+
+    static func of(_ api: API) -> ChatsStore {
+        if let store = all[api.pin], store.api == api { return store }
+        let store = ChatsStore(api: api)
+        if let old = all[api.pin] { // paired again: the old access is gone, your drafts aren't
+            old.cancelAllWork()
+            store.drafts = old.drafts.filter { !$0.isSending }
+            store.photosByChat = old.photosByChat
+            store.composerTextByChat.merge(old.composerTextByChat) { $1 }
+        }
+        all[api.pin] = store
+        return store
+    }
+    static func show(_ store: ChatsStore) {
+        shown = store
+        UNUserNotificationCenter.current().setBadgeCount(store.unreadCount)
+    }
+    static func isShown(_ store: ChatsStore) -> Bool { shown === store }
+    static func drop(_ mac: String) {
+        guard let store = all.removeValue(forKey: mac) else { return }
+        store.cancelAllWork()
+        store.forgetSaved()
+    }
+}
+
 @MainActor
 @Observable
 private final class ChatsStore {
@@ -440,7 +485,7 @@ private final class ChatsStore {
     init(api: API) {
         self.api = api
         // Paint the last sessions list and your drafts at once, then refresh from the Mac.
-        if let data = try? Data(contentsOf: Self.cacheURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+        if let data = try? Data(contentsOf: cacheURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             sessions = saved.sessions
             composerTextByChat = saved.drafts
             readOnPhone = saved.read ?? [:]
@@ -461,7 +506,7 @@ private final class ChatsStore {
 
     // On the phone only, in the app's cache folder, readable only while the phone is unlocked.
     private struct Saved: Codable { var sessions: [Chat]; var drafts: [String: String]; var read: [String: String]? }
-    private static let cacheURL = URL.cachesDirectory.appending(path: "farside-saved.json")
+    private var cacheURL: URL { Macs.cache(api.pin) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     private func saveSoon() {
@@ -472,15 +517,15 @@ private final class ChatsStore {
             let ids = Set(self.sessions.map(\.id))
             let saved = Saved(sessions: self.sessions, drafts: self.composerTextByChat.filter { !$0.value.isEmpty },
                               read: self.readOnPhone.filter { ids.contains($0.key) })
-            try? JSONEncoder().encode(saved).write(to: Self.cacheURL, options: [.atomic, .completeFileProtection])
+            try? JSONEncoder().encode(saved).write(to: self.cacheURL, options: [.atomic, .completeFileProtection])
         }
     }
 
     // Disconnect forgets everything this phone kept about the Mac's sessions.
     func forgetSaved() {
         saveTask?.cancel()
-        try? FileManager.default.removeItem(at: Self.cacheURL)
-        UNUserNotificationCenter.current().setBadgeCount(0) // no Mac, no unread sessions to count
+        try? FileManager.default.removeItem(at: cacheURL)
+        if Stores.isShown(self) { UNUserNotificationCenter.current().setBadgeCount(0) } // the next Mac on screen sets its own
     }
 
     var visibleDraftsInList: [NewChatDraft] {
@@ -612,7 +657,8 @@ private final class ChatsStore {
             let before = Dictionary(sessions.map { ($0.id, ChatStatusKind(rawStatus: $0.status)) }, uniquingKeysWith: { a, _ in a })
             sessions = fetched.sorted { $0.updatedAt > $1.updatedAt }
             saveSoon()
-            Alerts.update(sessions: sessions, before: before, unread: unreadCount)
+            guard !disconnected else { return false }
+            Alerts.update(sessions: sessions, before: before, unread: Stores.isShown(self) ? unreadCount : nil, mac: api.pin)
             // The Mac answered: hand this phone its update session now, so Update on iPhone works anywhere later.
             if !AppUpdate.shared.hasSession { Task { await AppUpdate.shared.refresh(api: api) } }
             hasLoadedSessions = true
@@ -1039,6 +1085,8 @@ private struct SessionListView: View {
     @Binding var searchText: String
     let onNewChat: () -> Void
     let onRequestDisconnect: () -> Void
+    let onMacs: () -> Void
+    let switcher: MacSwitcher
 
     @State private var filter = "All"
     @State private var project: String?
@@ -1139,6 +1187,7 @@ private struct SessionListView: View {
                     Button("Archived", systemImage: "archivebox") { store.path.append(.archived) }
                     Button("Search Memory", systemImage: "brain") { showMemory = true }
                     Button("Farside App", systemImage: "arrow.down.app") { showApp = true }
+                    Button("Macs", systemImage: "macbook.and.iphone", action: onMacs)
                     Button("Disconnect", systemImage: "macbook", role: .destructive, action: onRequestDisconnect)
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
             }
@@ -1206,6 +1255,7 @@ private struct SessionListView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }.padding(.top, -6)
+            switcher.padding(.bottom, -10)
         }
     }
 
@@ -1560,6 +1610,7 @@ private struct NewChatView: View {
     @State private var pastArt = false
     @State private var pull: CGFloat = 0
     @State private var confirmDiscard = false
+    @Environment(\.macName) private var macName
 
     var body: some View {
         let draft = store.draftIndex(for: draftID).map { store.drafts[$0] }
@@ -1582,7 +1633,7 @@ private struct NewChatView: View {
                     } else {
                         Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
                             .font(.largeTitle.weight(.medium)).tracking(-1.4)
-                        Text("This conversation also appears in Aside on your Mac.")
+                        Text("This conversation also appears in Aside on \(macName ?? "your Mac").")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let draft, case .failed(let message) = draft.phase {
@@ -2696,13 +2747,14 @@ private struct ChatDetailView: View {
 private enum Alerts {
     private static var asked = false
 
-    static func update(sessions: [Chat], before: [String: ChatStatusKind], unread: Int) {
+    // unread: nil for a Mac that isn't on screen. The badge counts the one that is.
+    static func update(sessions: [Chat], before: [String: ChatStatusKind], unread: Int?, mac: String) {
         let center = UNUserNotificationCenter.current()
         if !asked {
             asked = true
             center.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
         }
-        center.setBadgeCount(unread)
+        if let unread { center.setBadgeCount(unread) }
         guard UIApplication.shared.applicationState != .active else { return }
         for chat in sessions {
             guard let was = before[chat.id], was == .running || was == .queued else { continue }
@@ -2718,7 +2770,7 @@ private enum Alerts {
             content.title = chat.title
             content.body = body
             content.sound = .default
-            center.add(UNNotificationRequest(identifier: "farside-\(chat.id)-\(chat.updatedAt)", content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: "farside-\(mac.prefix(12))-\(chat.id)-\(chat.updatedAt)", content: content, trigger: nil))
         }
     }
 }

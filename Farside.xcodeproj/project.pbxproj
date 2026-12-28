@@ -13,8 +13,10 @@
 		3BEC3A29853BB4FA45080CFC /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119D0922710E72E42CEA1723 /* AppUpdates.swift */; };
 		3E5A08799C57A6CC2993027E /* SessionPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */; };
 		64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A65480E569ED1071532475C /* PhoneResign.swift */; };
+		6C98F03E73732DF4112D8F47 /* Macs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F2C1E9716FE0C40E4A1DA5A /* Macs.swift */; };
 		812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */; };
 		960D2DAD396829A271F10FD6 /* MacTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DC9B793AE5444718D81094 /* MacTabs.swift */; };
+		9BE80BD7BC5AA751DB0E52E1 /* MacSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10B17C44B52D275A08D6BB31 /* MacSwitcher.swift */; };
 		BD05ECF3611559904B770880 /* Chats.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD4CD823853AD4685D794B4 /* Chats.swift */; };
 		CBAF2A47349EAE96564B3CFE /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AFFC3A438B8559FC962F631 /* API.swift */; };
 		D9053640383BF354833EDFD7 /* AppUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A7A6BFB91833220B1EB782 /* AppUpdate.swift */; };
@@ -23,9 +25,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		10B17C44B52D275A08D6BB31 /* MacSwitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSwitcher.swift; sourceTree = "<group>"; };
 		119D0922710E72E42CEA1723 /* AppUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdates.swift; sourceTree = "<group>"; };
 		1A65480E569ED1071532475C /* PhoneResign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneResign.swift; sourceTree = "<group>"; };
 		1AC0E4401FEDF4D1E7F50F84 /* Extras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extras.swift; sourceTree = "<group>"; };
+		1F2C1E9716FE0C40E4A1DA5A /* Macs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Macs.swift; sourceTree = "<group>"; };
 		2D0E2DA878ADD770419674E7 /* Farside.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Farside.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		68DC9B793AE5444718D81094 /* MacTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTabs.swift; sourceTree = "<group>"; };
@@ -53,6 +57,8 @@
 				84CB3EB5D865167E32E44868 /* Farside.swift */,
 				F9873332CC358F7C3A6E0292 /* Info.plist */,
 				B43F8351A9855E91863C60B3 /* LiveTabs.swift */,
+				1F2C1E9716FE0C40E4A1DA5A /* Macs.swift */,
+				10B17C44B52D275A08D6BB31 /* MacSwitcher.swift */,
 				68DC9B793AE5444718D81094 /* MacTabs.swift */,
 				E5620B5EA0A44251338FA69D /* Markdown.swift */,
 				1A65480E569ED1071532475C /* PhoneResign.swift */,
@@ -107,7 +113,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					C833B96F14F3DEA4907B85A4 = {
 						ProvisioningStyle = Automatic;
@@ -178,7 +184,9 @@
 				272D571332C4507D7216CC7E /* Extras.swift in Sources */,
 				36A47FB3C8BD7FB581D90138 /* Farside.swift in Sources */,
 				2C99ABF482A26AF191413029 /* LiveTabs.swift in Sources */,
+				9BE80BD7BC5AA751DB0E52E1 /* MacSwitcher.swift in Sources */,
 				960D2DAD396829A271F10FD6 /* MacTabs.swift in Sources */,
+				6C98F03E73732DF4112D8F47 /* Macs.swift in Sources */,
 				EABFD809D91BD04DB8341456 /* Markdown.swift in Sources */,
 				64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */,
 				812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */,
