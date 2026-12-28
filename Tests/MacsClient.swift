@@ -149,6 +149,7 @@ final class Memory: Secrets {
         check(home6 == Interface.networks([v6("2001:db8::77"), v6("2001:db8::78"), wifi]), "a new IPv6 address is no new network")
         check(home6 != Interface.networks([wifi, v6("2001:db8::1")] + tail) && home6 != Interface.networks([cell, v6("2001:db8::9", "pdp_ip0")]), "a VPN and mobile data are")
         check(home6 != Interface.networks([Interface(name: "en0", address: "192.168.9.20", mask: "255.255.255.0"), v6("2001:db8::1")]), "so is another Wi-Fi")
+        check(home6 != Interface.networks([wifi, v6("2001:db8:0:9::1")]), "also one that gives out the same IPv4 address")
 
         let normal = RouteRules(), vpnOnly = RouteRules(local: false, anywhere: false), home = RouteRules(vpn: false)
         check(normal.isDefault && [.local, .tailscale, .vpn, .anywhere, .direct].allSatisfy(normal.allows), "the default allows what it always did")

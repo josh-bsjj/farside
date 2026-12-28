@@ -205,8 +205,8 @@ struct Tap: Equatable, Sendable { let mac, session: String }
 
     /// Forgets one Mac and everything kept for it. The others aren't touched.
     func remove(_ id: String) {
-        if !secrets.delete(Self.account(id)) { unsaved = "This Mac’s pairing couldn’t be deleted, so it will be back the next time you open Farside. Unlock this device and remove it again then." }
-        secrets.delete(Self.remoteAccount(id))
+        let gone = [Self.account(id), Self.remoteAccount(id)].map(secrets.delete) // both, whatever the first one says
+        if gone.contains(false) { unsaved = "This Mac’s pairing couldn’t be deleted completely, so it can be back the next time you open Farside. Unlock this device and remove it again then." }
         try? FileManager.default.removeItem(at: Self.cache(id, in: caches))
         all.removeAll { $0.id == id }
         Route.paired.withLock { _ = $0.remove(id) }
