@@ -6,14 +6,17 @@ import UserNotifications
 @main struct Farside: App {
     @State private var macs: Macs
     @State private var reach: Reach
+    @State private var push: Push
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
     private let taps: Taps
     @Environment(\.scenePhase) private var phase
     init() {
         Remote.prepare()
         (ThisDevice.id, ThisDevice.name) = (DeviceID.load(), UIDevice.current.name)
-        let macs = Macs(), reach = Reach(), taps = Taps(macs)
-        (_macs, _reach, self.taps) = (State(initialValue: macs), State(initialValue: reach), taps)
-        reach.returned = { Chats.returned($0) }
+        let macs = Macs(), reach = Reach(), push = Push(macs: macs, ways: .system), taps = Taps(macs)
+        (_macs, _reach, _push, self.taps) = (State(initialValue: macs), State(initialValue: reach), State(initialValue: push), taps)
+        PushDelegate.push = push
+        reach.returned = { mac in Chats.returned(mac); Task { await push.sync(mac) } } // what it doesn't know yet
         UNUserNotificationCenter.current().delegate = taps // before the launch ends, or a tap that starts the app is lost
     }
 
@@ -31,7 +34,8 @@ import UserNotifications
                     Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
-                .environment(reach)
+                .environment(reach).environment(push)
+                .task { await push.readAccess(); push.start() } // each launch: Apple may have a new token
                 .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
@@ -43,22 +47,39 @@ import UserNotifications
                     if phase == .active {
                         reach.watch { macs.all.map(\.api) }
                         for mac in macs.all { reach.check(mac.api, quietly: true) }
+                        Task { await push.readAccess(); if push.token == nil { push.start() }; for mac in macs.all where mac.push?.synced == nil { Task { await push.sync(mac.id) } } }
                     } else if phase == .background { reach.pause() }
                 }
         }
     }
 }
 
-// Farside's own notices (Alerts in Chats.swift) name their Mac and session.
+// Farside's own notices (Alerts in Chats.swift) name their Mac and session. An alert from a Mac names both in a way only this
+// app and that Mac can tell (Push.swift).
 private final class Taps: NSObject, UNUserNotificationCenterDelegate {
     private let macs: Macs
     init(_ macs: Macs) { self.macs = macs }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let mac = info["mac"] as? String, let session = info["session"] as? String else { return }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        if let alert = PushAlert(info) {
+            // Unknown: a Mac you removed. "" is never a Mac's ID, so nothing else opens.
+            let mac = await alert.mac(in: macs.all)?.id ?? ""
+            return await macs.follow(Tap(mac: mac, alert: alert.conversation))
+        }
+        guard let mac = info["mac"] as? String, let session = info["session"] as? String else { return }
         await macs.follow(Tap(mac: mac, session: session))
+    }
+
+    // While Farside is on screen: an alert shows unless you are looking at that very session. Its own notices never did.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        guard let alert = PushAlert(notification.request.content.userInfo) else { return [] }
+        return await MainActor.run {
+            let shown = macs.selected
+            let inView = UIApplication.shared.applicationState == .active && alert.isInView(macs: macs.all, shown: shown, session: shown.flatMap(Chats.openSession))
+            return inView ? [] : [.banner, .list, .sound]
+        }
     }
 }
 

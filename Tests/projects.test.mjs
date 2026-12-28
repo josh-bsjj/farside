@@ -64,6 +64,6 @@ test('the phone can\'t set or change a project: Aside\'s tools have no way to', 
 
 test('the app chooses by ID: same names, empty, renamed and removed projects, older helpers', t => {
   const binary = join(folder(t), 'projects');
-  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Reach.swift', 'iOS/Projects.swift', 'Tests/ProjectsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
+  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Reach.swift', 'iOS/Projects.swift', 'iOS/Push.swift', 'iOS/Macs.swift', 'Tests/ProjectsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
   assert.match(execFileSync(binary, { encoding:'utf8' }), /ok/);
 });

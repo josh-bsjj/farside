@@ -7,6 +7,7 @@ Mac/SidecarHost
 Mac/SidecarBrowse
 Mac/SidecarVideo
 Mac/SidecarTunnel
+Mac/SidecarPush
 # Design reference canvases, not part of the app
 taste/
 # Rust build output

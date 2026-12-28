@@ -182,6 +182,8 @@ struct ConnectionError: LocalizedError {
     }
     let errorDescription: String?
     let reason: Reason
+    /// The Mac's own words: it was reached, and said no.
+    var isAnswer = false
     init(_ text: String, _ reason: Reason = .other) { (errorDescription, self.reason) = (text, reason) }
     static let signedOut = ConnectionError("Pairing expired. Run Pair.command on the Mac and scan a new code.", .signedOut)
 }
@@ -477,6 +479,13 @@ struct API: Codable, Hashable, Sendable {
         let _: Ready = try await send("ready")
     }
     func appStatus() async throws -> AppStatus { try await send("appStatus") }
+    // Alerts (Push.swift). Each is about this device only: the Mac goes by who is signed in.
+    func pushInfo() async throws -> PushInfo { try await send("pushInfo") }
+    func pushSet(_ wish: PushWish) async throws -> PushInfo { try await send("pushSet", push: wish) }
+    func pushOff() async throws -> PushInfo { try await send("pushOff") }
+    func pushTest() async throws -> PushInfo { try await send("pushTest") }
+    /// The session an alert from this Mac was about.
+    func pushOpen(_ conversation: String) async throws -> PushTarget { try await send("pushOpen", path: conversation) }
     /// What the Mac calls itself. A helper before several Macs answers with an error.
     func macName() async throws -> String {
         struct Info: Decodable { let name: String }
@@ -515,6 +524,7 @@ struct API: Codable, Hashable, Sendable {
         let confirm: Bool?
         let photos: [Data]?
         let have: String?
+        let push: PushWish?
         let nonce = UUID().uuidString
     }
     private struct Failure: Decodable { let error: String }
@@ -522,13 +532,13 @@ struct API: Codable, Hashable, Sendable {
     private func send<T: Decodable>(_ action: String, id: String? = nil,
                                      prompt: String? = nil, path: String? = nil, model: ModelChoice? = nil,
                                      effort: String? = nil, speed: String? = nil, permission: String? = nil, limit: Int? = nil,
-                                     confirm: Bool? = nil, photos: [Data] = [], have: String? = nil) async throws -> T {
+                                     confirm: Bool? = nil, photos: [Data] = [], have: String? = nil, push: PushWish? = nil) async throws -> T {
         let verb = photos.isEmpty ? action : Self.photoVerbs[action] ?? action
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         let body = try encoder.encode(Payload(action: verb, id: id, prompt: prompt, path: path, model: model,
                                               effort: effort, speed: speed, permission: permission, limit: limit, confirm: confirm,
-                                              photos: photos.isEmpty ? nil : photos, have: have))
+                                              photos: photos.isEmpty ? nil : photos, have: have, push: push))
         #if targetEnvironment(simulator) && DEBUG
         if hosts.isEmpty {
             Route.report(pin, .connected(.local), .now)
@@ -541,7 +551,7 @@ struct API: Codable, Hashable, Sendable {
         defer { if pairing { session.finishTasksAndInvalidate() } }
         let route = route
         let rules = pairing ? RouteRules() : route.state.withLock { $0.rules }, asked = Date.now
-        let write = !["ready", "sessions", "projects", "macInfo", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
+        let write = !["ready", "sessions", "projects", "macInfo", "pushInfo", "pushOpen", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
                       "outputs", "file", "image", "links", "tabView", "videoStart", "routines", "memory", "archived", "search", "stepDetail"].contains(action)
         // Only race read-only probes. A pairing code or chat command is submitted once.
         // Returns nil when no address answered, so nothing was sent and another set of addresses may be tried.
@@ -613,8 +623,10 @@ struct API: Codable, Hashable, Sendable {
                     case 401: throw ConnectionError.signedOut
                     case 413: throw ConnectionError("Photos are too large or the Mac helper needs an update.")
                     case 409: throw ConnectionError("Already sent. Refresh the chat to see the result.")
-                    default: throw ConnectionError((try? JSONDecoder().decode(Failure.self, from: data))?.error
-                        ?? "Farside is busy. Check the Mac before trying again.")
+                    default:
+                        var error = ConnectionError((try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "Farside is busy. Check the Mac before trying again.")
+                        error.isAnswer = (response as? HTTPURLResponse)?.statusCode == 422
+                        throw error
                     }
                 } catch let error as ConnectionError { throw error }
                 catch is DecodingError {

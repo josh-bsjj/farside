@@ -10,6 +10,7 @@ struct PairedMac: Codable, Identifiable, Hashable, Sendable {
     var name: String
     var renamed = false   // you chose the name: the Mac's own no longer replaces it
     var routes: RouteRules?   // nil: the default
+    var push: PushChoice?     // nil: never turned on
     var added = Date.now
     var id: String { api.pin }
 }
@@ -58,7 +59,11 @@ struct PairingKeychain: Secrets {
 }
 
 /// A notification you tapped: which session, on which Mac. Two Macs can use the same session ID, so it is never without one.
-struct Tap: Equatable, Sendable { let mac, session: String }
+struct Tap: Equatable, Sendable {
+    let mac: String
+    var session: String?
+    var alert: String?   // from a push: only its Mac knows which session it means
+}
 
 @MainActor @Observable final class Macs {
     /// Waits until its Mac is on screen, and only that Mac's screen takes it.
@@ -74,10 +79,10 @@ struct Tap: Equatable, Sendable { let mac, session: String }
         guard let tap, problem == nil else { return } // a locked Keychain: once it can be read
         if all.contains(where: { $0.id == tap.mac }) { select(tap.mac) } else { self.tap = nil; tapLost = true }
     }
-    func takeTap(for mac: String) -> String? {
+    func takeTap(for mac: String) -> Tap? {
         guard let tap, tap.mac == mac else { return nil }
         self.tap = nil
-        return tap.session
+        return tap
     }
 
     private(set) var all: [PairedMac] = []
@@ -155,6 +160,7 @@ struct Tap: Equatable, Sendable { let mac, session: String }
     func add(_ api: API, keep: Bool = true) throws {
         var mac = all.first { $0.id == api.pin } ?? PairedMac(api: api, name: all.isEmpty ? "My Mac" : "Mac \(all.count + 1)")
         mac.api = api
+        mac.push?.synced = nil // the Mac dropped the old pairing's alerts too
         if keep {
             try save(mac)
             secrets.delete(Self.remoteAccount(mac.id)) // the Mac dropped the old pairing's way in
@@ -173,6 +179,17 @@ struct Tap: Equatable, Sendable { let mac, session: String }
     }
 
     private func apply(_ mac: PairedMac) { let rules = mac.routes ?? RouteRules(); mac.api.route.state.withLock { $0.rules = rules } }
+
+    /// Your choice of alerts from one Mac. The first change makes its random values.
+    func choose(_ id: String, _ edit: (inout PushChoice) -> Void) {
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        var mac = all[index], choice = mac.push ?? PushChoice()
+        edit(&choice)
+        guard mac.push != choice else { return }
+        mac.push = choice
+        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) }
+        all[index] = mac
+    }
 
     /// Which ways to this Mac you allow. It never turns Connect from Anywhere on.
     func allow(_ id: String, _ rules: RouteRules) {

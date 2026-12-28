@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { createPrivateKey, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline/promises';
 import { accountKey, Problem } from './aside.mjs';
 import { identity, invite, kind, onlyTailscale, revoke } from './bridge.mjs';
 import { load, remove, update } from './devices.mjs';
+import { agent as pushAgent, configuration, syncWatcher, writePrivate } from './push.mjs';
 import { stopAll, sync } from './remote.mjs';
 
 process.umask(0o077);
@@ -118,7 +119,7 @@ async function ensureListeners(hosts, pin) {
 }
 
 // SidecarTunnel is missing when Rust isn't installed: everything but Connect from anywhere works without it.
-const resources = ['SidecarBrowse','SidecarVideo','catalog.mjs','devices.mjs','aside.mjs','refresh.mjs','remote.mjs','video.mjs','SidecarTunnel','bridge.mjs']
+const resources = ['SidecarBrowse','SidecarVideo','catalog.mjs','devices.mjs','aside.mjs','push.mjs','watch.mjs','refresh.mjs','remote.mjs','video.mjs','SidecarTunnel','bridge.mjs']
   .filter(name => name !== 'SidecarTunnel' || existsSync(join(import.meta.dirname, name)));
 
 async function install(mode) {
@@ -186,6 +187,49 @@ async function devices(id) {
   console.log(`Signed out ${chosen.name}. The other devices stay paired.`);
 }
 
+// Notifications.command: alerts through Apple's push service, for people with an Apple Developer membership. It asks for the
+// key's file and what it is for, puts the key in the login Keychain, and keeps the rest in push.json. Each device then turns
+// alerts on for itself. `off` removes all of it.
+async function notifications(mode) {
+  const program = join(dir, 'SidecarPush'), settings = join(dir, 'push.json');
+  const off = () => {
+    // Every device's registration goes too, so nothing starts again by itself after another setup.
+    update(config, state => { for (const d of state.devices) delete d.push; });
+    pushAgent.stop();
+    if (existsSync(program)) run(program,['remove']);
+    for (const f of [program, settings, join(dir, 'push-state.json')]) rmSync(f, {force:true});
+    console.log('Alerts are off for all devices, and the key is gone from this Mac’s Keychain. The key itself still works: revoke it at developer.apple.com if you no longer use it.');
+  };
+  if (mode === 'off') return off();
+  const now = configuration(config), term = createInterface({input:process.stdin, output:process.stdout});
+  const closed = once(term, 'close').then(() => ''), ask = async text => (await Promise.race([term.question(text), closed])).trim();
+  try {
+    if (now) {
+      console.log('Alerts are set up with key', now.key, 'for', Object.entries(now.topics).map(([id, e]) => `${id} (${e.join(', ')})`).join(', '));
+      const answer = await ask('Type "off" to remove them, "new" to set up another key (Enter changes nothing): ');
+      if (answer === 'off') return off();
+      if (answer !== 'new') return console.log('Nothing changed.');
+    }
+    console.log('You need an APNs key (.p8) from developer.apple.com > Keys, best limited to this one app and environment, and Farside built with it (see the README).');
+    const path = (await ask('Path of the .p8 file (drag it here; Enter cancels): ')).replace(/^'(.*)'$/, '$1').replace(/\\(.)/g, '$1');
+    if (!path) return console.log('Nothing changed.');
+    let pem;
+    try { pem = readFileSync(path); signerOf(pem); } catch { throw new Problem('That file is no APNs key. Nothing changed.'); }
+    const guess = path.match(/AuthKey_([A-Z0-9]{10})\.p8$/)?.[1];
+    const key = (await ask(`Key ID${guess ? ` (Enter for ${guess})` : ''}: `)) || guess, team = await ask('Team ID: '), topic = await ask('Farside’s bundle ID: ');
+    const environment = (await ask('Environment, sandbox for a build from Xcode, else production (Enter for sandbox): ')) || 'sandbox';
+    if (![key, team].every(v => /^[A-Z0-9]{10}$/.test(v ?? '')) || !/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(topic) || !['sandbox','production'].includes(environment))
+      throw new Problem('The key and team IDs have 10 letters and digits, and the bundle ID looks like com.example.farside. Nothing changed.');
+    copyFileSync(join(import.meta.dirname, 'SidecarPush'), program);
+    run(program, ['store'], pem);
+    pem.fill(0);
+    writePrivate(settings, { team, key, topics:{ [topic]:[environment] } });
+    syncWatcher(config, pushAgent, true);
+    console.log('Set up. In Farside, turn alerts on under ••• > Notifications. You can delete the .p8 file here once you keep a copy somewhere safe.');
+  } finally { term.close(); }
+}
+const signerOf = pem => { const k = createPrivateKey(pem); if (k.asymmetricKeyType !== 'ec' || k.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error(); };
+
 async function main(action,mode) {
   if (action === 'install') return install(mode);
   if (action === 'autorenew') return (await import('./refresh.mjs')).install(join(import.meta.dirname, '..'));
@@ -198,6 +242,7 @@ async function main(action,mode) {
     // Connect from anywhere, where it is on: use the new SidecarTunnel. An older helper's pairing.json stays as it is here:
     // the new helper takes it over when it starts (Mac/devices.mjs), so no old one still running ever meets the new shape.
     if (readable() && !single()) sync(config, true);
+    if (readable()) syncWatcher(config, pushAgent, true); // alerts, where a device has them on: with the new files
     // Older installs listen only on the addresses chosen at install. Move them to the single listener, so the iPhone's
     // Personal Hotspot works too. Only a real launchd file with per-address listeners is rewritten.
     const agent = readFileSync(plist,'utf8');
@@ -218,6 +263,10 @@ async function main(action,mode) {
     sync(config); // Connect from anywhere was theirs
     return console.log(count ? `Signed out ${count === 1 ? 'the paired device' : `all ${count} paired devices`}. Run Pair.command to pair again.` : 'No device was paired.');
   }
+  if (action === 'notifications') {
+    if (!existsSync(config)) throw new Problem('Run Install.command first.');
+    return notifications(mode);
+  }
   if (action === 'devices') {
     if (!existsSync(config)) throw new Problem('No Farside installation found.');
     return devices(mode);
@@ -235,6 +284,8 @@ async function main(action,mode) {
   (await import('./refresh.mjs')).uninstall(); // the auto-renew agent runs a script inside the folder removed below
   if (readable()) { revoke(config); sync(config); } // no token or key goes to the Trash
   stopAll(); // the tunnels of Connect from anywhere
+  pushAgent.stop(); // alerts, and their key
+  if (existsSync(join(dir, 'SidecarPush'))) run(join(dir, 'SidecarPush'),['remove']);
   const remover = existsSync(host) ? host : join(import.meta.dirname, 'SidecarHost');
   if (existsSync(remover)) run(remover,['remove']);
   const paths = [dir,plist].filter(p=>existsSync(p));

@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, lstatSync, rmSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { archived, assistantEntry, filming, forkNote, history, historyImage, links, listed, liveTabs, models, photoNote, projects, readableArchived, readableChild, routines, search, sessionDetails, sessionFiles, settledStep, shortenTabURL, stepDetail } from './catalog.mjs';
+import { archived, assistantEntry, filming, forkNote, history, historyImage, links, listed, liveTabs, models, openable, photoNote, projects, readableArchived, readableChild, routines, search, sessionDetails, sessionFiles, settledStep, shortenTabURL, stepDetail } from './catalog.mjs';
 import { filmed, running, start } from './video.mjs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -341,6 +341,7 @@ export async function connect(run = cli, expected, base = home, openPage = brows
       return settings.accountId === account.id && settings.saveSessions === true;
     }
     if (action === 'models') return models(root);
+    if (action === 'openable') return openable(root);
     if (action === 'projects') {
       try { return projects(root); } catch { throw new Problem('Couldn’t read the projects on the Mac. Try again.'); }
     }

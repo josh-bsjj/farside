@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { accountKey, connect, Problem } from './aside.mjs';
 import { add, label, load, phoneID, removeAll, update } from './devices.mjs';
+import { askTest, info, resolve, subscribe, unsubscribe } from './push.mjs';
 import { request, status } from './refresh.mjs';
 import { sync, turnOff, turnOn } from './remote.mjs';
 import { next, running, stop } from './video.mjs';
@@ -94,7 +95,7 @@ export function allowedLocal(address, hosts) {
 const LOOPBACK = '127.0.0.1';
 const fromTunnel = (ip, { hosts, devices }) => ip === LOOPBACK && !hosts?.includes(ip) && !!devices?.some(d => d.remote);
 
-export async function serve(pem, sockets, file, perform, idle = 12000, remote = { on:turnOn, off:turnOff }) {
+export async function serve(pem, sockets, file, perform, idle = 12000, remote = { on:turnOn, off:turnOff }, push = undefined) {
   let busy = 0, timer, closed = false;
   const servers = [], peers = new Map(), working = new Map(); // connections by address, requests by device
   function close() {
@@ -171,7 +172,7 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       const input = JSON.parse(Buffer.concat(parts).toString());
       if (!input || typeof input.action !== 'string' || upload !== ['photoNew','photoResume','photoFork'].includes(input.action)) return reply(400, {});
       if (!paired(load(file))) return reply(401, {});
-      if (!['sessions','history','image','models','savesChats','projects','tabs','skills','appStatus','macInfo','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
+      if (!['sessions','history','image','models','savesChats','projects','tabs','skills','appStatus','macInfo','pushInfo','pushOpen','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
         if (typeof input.nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.nonce)) return reply(400, {});
         let refused;
         update(file, now => {
@@ -189,6 +190,11 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       if (input.action === 'appStatus') return reply(200, status());
       if (input.action === 'macInfo') return reply(200, { name:macName() });
       if (input.action === 'updateApp') return reply(200, request());
+      // Alerts: each device only for itself. The signed-in device is the one that counts, not anything the request says.
+      if (input.action === 'pushInfo') return reply(200, info(file, device));
+      if (input.action === 'pushSet') return reply(200, subscribe(file, device, input.push, push));
+      if (input.action === 'pushOff') return reply(200, unsubscribe(file, device, push));
+      if (input.action === 'pushTest') return reply(200, askTest(file, device));
       if (input.action === 'cloudSession') return reply(200, await cloudSession());
       if (input.action === 'remote') { // path: the phone's public key, or none to turn it off
         if (input.path == null) {
@@ -209,7 +215,8 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
         return res.end(video.body);
       }
       const dispatch = perform ?? await connect(undefined, state.account);
-      const answer = await dispatch(input, started, () => res.destroyed, away, device);
+      const answer = input.action === 'pushOpen' ? resolve(file, device, input.path, await dispatch({ action:'openable' }, started))
+        : await dispatch(input, started, () => res.destroyed, away, device);
       if (!paired(load(file))) return reply(401, {}); // removed while Aside worked on it
       reply(200, answer);
     } catch (error) {
