@@ -984,6 +984,19 @@ export function listed(root) {
   } catch { return undefined; } finally { db?.close(); }
 }
 
+// Aside's projects, with the ones that have no sessions. Names can repeat and change: the ID says which one it is. Never the
+// project's folder or instructions.
+export function projects(root) {
+  const db = open(join(root, 'state.db'));
+  try {
+    const columns = db?.prepare("SELECT name FROM pragma_table_info('projects')").all().map(c => c.name) ?? [];
+    if (!columns.includes('id') || !columns.includes('name')) return []; // an Aside without projects
+    const archived = columns.includes('archived_at') ? 'archived_at IS NOT NULL' : '0';
+    return db.prepare(`SELECT id, name, ${archived} AS archived FROM projects ORDER BY name COLLATE NOCASE, id LIMIT 500`).all()
+      .filter(p => validId(p.id)).map(p => ({ id: p.id, name: line(p.name, 200) || 'Untitled project', ...p.archived && { archived: true } }));
+  } finally { db?.close(); }
+}
+
 // Only allow-listed fields of the suspension (see askOf). Its request can contain private form data.
 export function sessionDetails(root, sessionIds) {
   const out = new Map();
@@ -1014,8 +1027,8 @@ export function sessionDetails(root, sessionIds) {
     } catch { /* No turns table. */ }
     let routine;
     try { routine = db?.prepare('SELECT name FROM routines WHERE id = ?'); } catch { /* No routines table. */ }
-    for (const { id, model, project, kind, items, from, status, suspension, queued, steering, context, branched, parent,
-        routineId, permission } of db?.prepare(`SELECT s.id, s.model, p.name AS project,
+    for (const { id, model, project, projectID, kind, items, from, status, suspension, queued, steering, context, branched, parent,
+        routineId, permission } of db?.prepare(`SELECT s.id, s.model, p.name AS project, p.id AS projectID,
         ${pending} AS kind, ${tasks} AS items, ${origin} AS "from", ${col('status')} AS status, ${col('suspension')} AS suspension,
         ${col('queued_messages')} AS queued, ${col('steering_messages')} AS steering, ${col('context_window')} AS context,
         ${col('branched_from')} AS branched, ${col('parent_id')} AS parent, ${col('routine_id')} AS routineId,
@@ -1035,7 +1048,7 @@ export function sessionDetails(root, sessionIds) {
         todos: todos.length && todos,
         effort: validId(m?.thinkingLevel) && m.thinkingLevel, speed: validId(m?.speed) && m.speed,
         pending: ['approval','ask-user-question','action-confirmation','secure-form'].includes(kind) && kind,
-        project: validId(project) && project.trim(),
+        project: projectID && (line(project, 200) || 'Untitled project'), projectID: validId(projectID) && projectID,
         // Where the session came from, as Aside's list marks it: a routine run, a subagent, or a side chat.
         origin: ['routine', 'subagent', 'sidechat'].includes(from) && from,
         queued: queuedTexts(queued), steering: queuedTexts(steering),

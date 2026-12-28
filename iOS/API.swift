@@ -10,6 +10,7 @@ struct Chat: Identifiable, Hashable, Codable {
     var unread: Bool?
     var temporary: Bool?
     var project: String?
+    var projectID: String?   // a helper before Projects sends only the name
     var provider: String?
     var modelID: String?
     var effort, speed: String?
@@ -386,6 +387,8 @@ struct API: Codable, Hashable, Sendable {
         let result: ImageData = try await send("image", id: id, path: path)
         return result.data
     }
+    /// The Mac's projects, also those without sessions. A helper before Projects answers with an error.
+    func projects() async throws -> [Project] { try await send("projects") }
     func skills() async throws -> [SiteSkill] { try await send("skills") }
     func tabs() async throws -> [BrowserTab] { try await send("tabs") }
     func outputs(_ id: String) async throws -> [OutputFile] { try await send("outputs", id: id) }
@@ -538,7 +541,7 @@ struct API: Codable, Hashable, Sendable {
         defer { if pairing { session.finishTasksAndInvalidate() } }
         let route = route
         let rules = pairing ? RouteRules() : route.state.withLock { $0.rules }, asked = Date.now
-        let write = !["ready", "sessions", "macInfo", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
+        let write = !["ready", "sessions", "projects", "macInfo", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
                       "outputs", "file", "image", "links", "tabView", "videoStart", "routines", "memory", "archived", "search", "stepDetail"].contains(action)
         // Only race read-only probes. A pairing code or chat command is submitted once.
         // Returns nil when no address answered, so nothing was sent and another set of addresses may be tried.
@@ -742,11 +745,11 @@ private actor Samples {
         }
     }
     var chats = [Chat(id: "one", title: "Plan a weekend in Kyoto", status: "idle",
-                      updatedAt: Date.now.ISO8601Format(), pinned: true, project: "Japan", provider: "sample", modelID: "Example model",
+                      updatedAt: Date.now.ISO8601Format(), pinned: true, project: "Japan", projectID: "p1", provider: "sample", modelID: "Example model",
                       preview: .init(role: "assistant", text: "Try Higashiyama for early morning walks near the temples."),
                       context: .init(used: 84_000, total: 200_000), branchedFrom: .init(id: "three", title: "Review the spring itinerary")),
                  Chat(id: "two", title: "Compare train schedules", status: "running",
-                      updatedAt: Date.now.addingTimeInterval(-500).ISO8601Format(), project: "Japan",
+                      updatedAt: Date.now.addingTimeInterval(-500).ISO8601Format(), project: "Japan", projectID: "p1",
                       effort: "high", todos: [Todo(text: "Open the rail operator timetable", status: "completed"),
                                               Todo(text: "Compare the first three departures", status: "in_progress"),
                                               Todo(text: "Summarize the best option", status: "pending")],
@@ -758,7 +761,7 @@ private actor Samples {
                       ask: .init(kind: "ask-user-question", title: "Should I include tomorrow’s weather too?", options: ["Yes", "No, just transit"]),
                       routineName: "Morning briefing"),
                  Chat(id: "three", title: "Review the spring itinerary", status: "idle",
-                      updatedAt: Date.now.addingTimeInterval(-3500).ISO8601Format(), unread: true, project: "Japan",
+                      updatedAt: Date.now.addingTimeInterval(-3500).ISO8601Format(), unread: true, project: "Japan", projectID: "p1",
                       preview: .init(role: "assistant", text: "Allow two hours for the garden before lunch.")),
                  Chat(id: "four", title: "Find a café near the station", status: "idle",
                       updatedAt: Date.now.addingTimeInterval(-87000).ISO8601Format(), temporary: true,
@@ -807,6 +810,8 @@ private actor Samples {
         let data: Data
         switch action {
         case "savesChats": data = Data("true".utf8)
+        case "projects": data = try JSONEncoder().encode([Project(id: "p1", name: "Japan"), Project(id: "p2", name: "Japan"), Project(id: "p3", name: "Kitchen remodel"),
+                                                          Project(id: "p4", name: "Last year’s taxes", archived: true)])
         case "skills": data = try JSONEncoder().encode([SiteSkill(name: "calendar", description: "Check availability and plan events.")])
         case "tabs": data = try JSONEncoder().encode([
             BrowserTab(id:"1", title:"Kyoto City Guide", url:"https://example.org/kyoto", active:true, target:"t2"),

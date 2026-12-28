@@ -75,7 +75,8 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 **Sessions** (the home screen)
 - Every saved session from Aside's side panel, like a messages app: title, time, and the last message (yours start with "You:").
 - Grouped as in Aside: **Needs your attention**, **Pinned**, **Today**, **Yesterday**, **Previous 7 days** and **Older**. Each row shows what the session is doing: "Working for 3m", the question it asked you, or why it failed. Routine runs, subagents and side chats have their own icon.
-- Filter by **Needs you**, **Running**, **Unread**, **Failed**, **Pinned** or **Temporary**, or by project. Search matches titles on the phone and the latest prompt and reply on the Mac.
+- Filter by **Needs you**, **Running**, **Unread**, **Failed**, **Pinned** or **Temporary**. Search matches titles on the phone and the latest prompt and reply on the Mac.
+- **Projects** (the first chip, or •••) lists the Mac's projects from Aside, also empty and archived ones, with how many sessions each has. Tap one to see only its sessions, **No project** for the rest, or **All sessions**. Farside goes by the project's ID, so renaming one changes nothing and two with the same name stay apart. An open session shows its project under its title. Each Mac keeps its own choice.
 - **Up next** shows the next scheduled routine.
 - Tap **New session** (top right) and ask Aside anything. Choose the model, thinking effort, speed and permission (**Guard** asks before sensitive actions; **Full access** never asks, and Farside confirms it first). **Search** mode opens a web search or an address in Aside on the Mac instead.
 - Long-press a session to copy its title or ID, fork it, archive it or delete it. Home menu → **Archived** lists archived sessions; open them read-only or delete them.
@@ -134,6 +135,7 @@ Aside allows these only from its own apps, so Farside shows them but cannot chan
 | You want to | Do this |
 |---|---|
 | Change the model of an existing session | Tap the model's name, then **Continue with Another Model**. That is a fork: a new session that knows the last messages. To keep the same session, change the model in its side panel in Aside on the Mac. |
+| Start a session in a project, move one in or out, or create a project | Use Aside on the Mac. Aside's command-line tool has no option for it. **New session** says so when the list shows a project, and starts outside of it only if you agree. A session that is in a project stays there when you continue it on the phone. |
 | Approve or answer a paused session | Answer in Aside on the Mac. Farside shows what the session waits for. |
 | Run, pause or edit a routine | Use Aside on the Mac. |
 | Rename, pin, mark as read or unarchive a session | Use Aside on the Mac. |
@@ -320,6 +322,7 @@ Farside/
 │   ├── MacSwitcher.swift the Mac menu, the Macs screen, one Mac's connection
 │   ├── Reach.swift       how each Mac is reached: network, rules, status, tries
 │   ├── Chats.swift       session list, conversation, composer, model picker
+│   ├── Projects.swift    projects by ID, with ProjectsView.swift
 │   ├── Extras.swift      outputs, links, routines, memory search
 │   ├── AppUpdates.swift  the Farside App screen: signing, updates
 │   ├── AppUpdate.swift   Update on iPhone: signed manifest, download, checks
