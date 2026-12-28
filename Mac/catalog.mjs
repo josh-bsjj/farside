@@ -1154,14 +1154,18 @@ export function models(root) {
   let db;
   try {
     db = open(join(root, 'state.db'));
-    for (const { model } of db?.prepare(`SELECT model FROM sessions WHERE incognito = 0 AND model != '{}'
-        GROUP BY model ORDER BY MAX(updated_at) DESC LIMIT 100`).all() ?? []) {
-      try { const m = JSON.parse(model); used.push(m); } catch { /* skip bad row */ }
+    for (const { model, at } of db?.prepare(`SELECT model, MAX(updated_at) AS at FROM sessions WHERE incognito = 0 AND model != '{}'
+        GROUP BY model ORDER BY at DESC LIMIT 100`).all() ?? []) {
+      try { const m = JSON.parse(model); if (m) used.push({ ...m, at }); } catch { /* skip bad row */ }
     }
   } catch { /* No state.db or older schema: skip used models. */ } finally { db?.close(); }
 
   const selections = [settings.defaultModel ?? { provider: 'aside', modelId: 'normal' }, settings.lightModel];
   for (const m of selections) add(m?.provider, m?.modelId);
+  // Local change: the default's effort and speed. The CLI uses them for any model when a run names none.
+  const first = out.values().next().value, { thinkingLevel, speed } = settings.defaultModel ?? {};
+  if (first && validId(thinkingLevel)) first.effort = thinkingLevel;
+  if (first && validId(speed)) first.speed = speed;
 
   // Aside's own models: same rule as resolveAsideVisibleModelIds().
   const aside = cached(['models', 'aside-catalog', 'v2']);
@@ -1178,7 +1182,13 @@ export function models(root) {
   }
 
   // Provider catalogs Aside refreshed for connected providers (cache key models/provider-catalog/<id>).
+  // Local change: only for providers you use, and a provider with a catalog lists that catalog alone. Aside keeps catalogs
+  // of providers you never used, and past sessions name models it no longer offers.
   const runtime = new Set([...selections, ...used].map(m => m?.provider).filter(validId));
+  const listed = new Set(asideModels.length ? ['aside'] : []);
+  // Aside refreshes the catalogs of connected providers together, and leaves a disconnected one's behind.
+  const isCatalog = key => key.startsWith('["models","provider-catalog",');
+  const newest = Math.max(0, ...Object.entries(cache).map(([key, item]) => isCatalog(key) && item?.updatedAt || 0));
   for (const [key, item] of Object.entries(cache)) {
     const value = item?.value;
     let parts;
@@ -1188,14 +1198,18 @@ export function models(root) {
     const providers = [...runtime].filter(p => (CATALOG_ALIAS[p] ?? p) === catalog);
     const names = new Map((Array.isArray(value?.models) ? value.models : []).map(m => [m?.id, m?.name]));
     const visible = Array.isArray(value?.visibleModelIds) ? ids(value.visibleModelIds) : [...names.keys()];
-    for (const provider of providers.length ? providers : [catalog])
+    for (const provider of providers) {
+      if (visible.length) listed.add(provider);
+      if (newest - (item.updatedAt || 0) > 2 * 86400e3) continue; // disconnected: list none of its models
       for (const id of visible) add(provider, id, names.get(id));
+    }
   }
 
   // Only project model IDs. Credential material stays in Aside.
   const codex = readJSON(join(root, 'cache', 'openai-codex-models.json'))?.catalog;
-  for (const id of ids(codex?.modelIds)) add('openai-codex', id);
+  if (!listed.has('openai-codex')) for (const id of ids(codex?.modelIds)) add('openai-codex', id);
   if (Array.isArray(settings.customModels)) for (const m of settings.customModels) add(m?.provider, m?.id, m?.name);
-  for (const m of used) add(m?.provider, m?.modelId);
+  // Without a catalog (Ollama, say), the models used in the last 60 days are all there is to go by.
+  for (const m of used) if (!listed.has(m.provider) && m.at > Date.now() / 1000 - 60 * 86400) add(m.provider, m.modelId);
   return [...out.values()];
 }
