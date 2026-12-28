@@ -66,7 +66,7 @@ export function turnOn(file, device, phone, jobs = agent) {
     return true;
   });
   if (!on) throw new Problem('This device is no longer paired with your Mac.');
-  trimOlder(file);
+  trimOlder(file, device);
   if (!jobs.start(label(device), tunnel, keys(file, device))) {
     turnOff(file, device, jobs);
     throw new Problem('macOS didn’t start the connection on your Mac. Try again.');
@@ -82,7 +82,7 @@ export function turnOff(file, device, jobs = agent) {
     delete me.remote;
   });
   end(file, device, jobs);
-  trimOlder(file);
+  trimOlder(file, device);
 }
 
 /// Makes the tunnels match the paired devices: ends those of removed devices, and moves an older helper's one tunnel, whose
