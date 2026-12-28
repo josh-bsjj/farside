@@ -4,13 +4,13 @@ import os
 // Several Macs on one device: migration, storage, and two helpers on loopback. Nothing here touches a real Keychain.
 final class Memory: Secrets {
     var items: [String: Data] = [:]
-    var locked = false, failWrites = 0
+    var locked = false, failWrites = 0, failDeletes = false
     func read(_ account: String) throws -> Data? { if locked { throw ConnectionError("locked") }; return items[account] }
     func write(_ account: String, _ data: Data) throws {
         if failWrites > 0 { failWrites -= 1; throw ConnectionError("full") }
         items[account] = data
     }
-    func delete(_ account: String) { items[account] = nil }
+    func delete(_ account: String) -> Bool { if !failDeletes { items[account] = nil }; return !failDeletes }
     func accounts() throws -> [String] { if locked { throw ConnectionError("locked") }; return Array(items.keys) }
 }
 
@@ -96,6 +96,16 @@ final class Memory: Secrets {
         // Your route rules are saved with their Mac.
         macs.allow(b.pin, RouteRules(local: false, anywhere: false, first: .vpn))
         check(open().current?.routes == RouteRules(local: false, anywhere: false, first: .vpn) && Route.to(b.pin).state.withLock { $0.rules.anywhere } == false, "rules stay")
+        // A rule that can't be saved counts now, and says that it won't last. It never just looks saved.
+        check(macs.unsaved == nil, "nothing to say yet")
+        secrets.failWrites = 1
+        macs.allow(b.pin, RouteRules(vpn: false))
+        check(macs.unsaved?.contains("couldn’t be saved") == true && Route.to(b.pin).state.withLock { !$0.rules.vpn }, "a failed save says so")
+        macs.unsaved = nil; secrets.locked = true
+        macs.allow(b.pin, RouteRules(local: false, anywhere: false, first: .vpn)); macs.rename(b.pin, "Another")
+        check(macs.unsaved != nil && Route.to(b.pin).state.withLock { !$0.rules.local }, "a locked Keychain too")
+        secrets.locked = false; macs.unsaved = nil
+        macs.rename(b.pin, "Office"); check(macs.unsaved == nil && open().current?.name == "Office" && open().current?.routes?.local == false, "and saved the next time")
         // A tapped notification: only its own Mac, though both have a session with this ID.
         try macs.add(a); macs.select(a.pin)
         check(Route.to(a.pin).state.withLock { $0.rules.isDefault }, "and are nobody else's")
@@ -112,8 +122,10 @@ final class Memory: Secrets {
         check(!late.tapLost && late.takeTap(for: "x") == nil, "not lost yet")
         secrets.locked = false; late.load()
         check(late.current?.id == a.pin && late.takeTap(for: a.pin) == "later", "opened once it can be read")
+        secrets.failDeletes = true; macs.remove(a.pin); check(macs.unsaved != nil && open().all.count == 1, "a pairing that couldn't be deleted says it will be back")
+        secrets.failDeletes = false; macs.unsaved = nil; macs.load()
         macs.remove(a.pin)
-        check(macs.all.isEmpty && open().all.isEmpty && open().current == nil, "the last one")
+        check(macs.unsaved == nil && macs.all.isEmpty && open().all.isEmpty && open().current == nil, "the last one")
         Route.forget(b.pin)
     }
 
@@ -130,6 +142,13 @@ final class Memory: Secrets {
         check(Interface.transport(from: "10.20.30.40", [cell]) == .direct && Interface.transport(from: nil, [wifi]) == .direct && Interface.transport(from: "1.2.3.4", [wifi]) == .direct, "neutral when it can't be told")
         check(Interface.expected(to: "192.168.1.9", [wifi, wire]) == .local && Interface.expected(to: "10.8.0.1", [wifi, wire]) == .vpn, "by network")
         check(Interface.expected(to: "100.99.1.1", [wifi] + tail) == .tailscale && Interface.expected(to: "100.99.1.1", [cell]) == nil && Interface.expected(to: "172.16.0.4", [wifi]) == nil, "unknown stays unknown")
+
+        // Another network, or only other addresses on the same one.
+        func v6(_ a: String, _ name: String = "en0") -> Interface { Interface(name: name, address: a, mask: "ffff:ffff:ffff:ffff::") }
+        let home6 = Interface.networks([wifi, v6("2001:db8::1"), v6("fe80::1")])
+        check(home6 == Interface.networks([v6("2001:db8::77"), v6("2001:db8::78"), wifi]), "a new IPv6 address is no new network")
+        check(home6 != Interface.networks([wifi, v6("2001:db8::1")] + tail) && home6 != Interface.networks([cell, v6("2001:db8::9", "pdp_ip0")]), "a VPN and mobile data are")
+        check(home6 != Interface.networks([Interface(name: "en0", address: "192.168.9.20", mask: "255.255.255.0"), v6("2001:db8::1")]), "so is another Wi-Fi")
 
         let normal = RouteRules(), vpnOnly = RouteRules(local: false, anywhere: false), home = RouteRules(vpn: false)
         check(normal.isDefault && [.local, .tailscale, .vpn, .anywhere, .direct].allSatisfy(normal.allows), "the default allows what it always did")
@@ -162,6 +181,7 @@ final class Memory: Secrets {
         try await settle(250)
         check(reach.status["aa"]?.isConnected == true && reach.status["bb"] == .unreachable, "one that is away doesn't hold up the other")
         check(reach.lastContact("aa") != nil && reach.lastContact("bb") == nil, "the last contact is each Mac's own")
+        check(reach.isFresh("aa") && !reach.isFresh("aa", now: .now + 600) && !reach.isFresh("bb"), "an answer gets old")
         check(asked.withLock { $0.filter { $0 == "bb" }.count } == Backoff.tries && waits.withLock { $0.allSatisfy { $0 <= 75 } }, "it stops asking after a while")
         check(asked.withLock { $0.filter { $0 == "aa" }.count } == 1 && back.isEmpty, "and a reachable one is asked once")
 
@@ -239,7 +259,7 @@ final class Memory: Secrets {
         check(refused(await on("en0", vpnOnly, "leak-1")), "VPN only never goes over Wi-Fi")
         check(refused(await on(nil, vpnOnly, "leak-2")), "nor over something unknown")
         check((try? await on(nil, RouteRules(), "unknown").get()) == "A: unknown" && heard.withLock { $0 } == [.connected(.direct)], "without rules, a neutral label")
-        check((try? await on("utun4", RouteRules(vpn: false), "leak-3").get()) == nil, "no VPN means none")
+        check(refused(await on("utun4", RouteRules(vpn: false), "leak-3")), "no VPN means none")
         // Connect from Anywhere: a "tunnel" to A, whose own address doesn't answer.
         let far = API(hosts: a.hosts, port: 9, pin: a.pin, code: a.code), tunnels = OSAllocatedUnfairLock(initialState: 0)
         Tunnel.port = { [port = a.port] mac in tunnels.withLock { $0 += 1 }; return mac == a.pin ? port : nil }
