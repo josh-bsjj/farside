@@ -1,5 +1,136 @@
 import SwiftUI
 
+/// Only display data leaves the decoder. Avatar URLs and attachment paths are never opened.
+struct ReplyDraft: Equatable {
+    struct Field: Equatable {
+        let label: String
+        let value: String
+    }
+    let title: String
+    let icon: String
+    var fields: [Field] = []
+    var context: [Field] = []
+    var attachments: [String] = []
+    let body: String
+
+    var eventTime: String?
+    var copyText: String {
+        guard let eventTime else { return body }
+        return ([body, eventTime] + fields.map { $0.label + ": " + $0.value }).joined(separator: "\n")
+    }
+
+    private struct Event: Decodable {
+        struct Attendee: Decodable {
+            let name, email: String
+        }
+        let title, time: String
+        let calendarName, location, description, draft, body: String?
+        let attendees: [Attendee]?
+        let reminder, source, visibility, availability: String?
+    }
+    private struct Mail: Decodable {
+        let to: [String], cc: [String]?, bcc: [String]?, subject: String, body: String
+    }
+    private struct Profile: Decodable {
+        let authorName: String?, handle: String?, headline: String?, avatarUrl: String?
+    }
+    private struct Post: Decodable {
+        let profile: Profile?, body: String
+    }
+    private struct Paths: Decodable {
+        let values: [String]
+        init(from decoder: Decoder) throws {
+            let item = try decoder.singleValueContainer()
+            if let path = try? item.decode(String.self) { values = [path] }
+            else { values = try item.decode([String].self) }
+        }
+    }
+    private struct Thread: Decodable {
+        struct Entry: Decodable {
+            let sender: String?, name: String?, timestamp: String?, message: String
+        }
+        let to: String?, workspace: String?, channel: String?, messages: [Entry]?
+        let draft: String?, body: String?
+        let attachment: Paths?, attachments: Paths?, attachmentPath: Paths?, attachmentPaths: Paths?
+    }
+
+    static func decode(_ language: String, _ code: String) -> Self? {
+        func read<T: Decodable>(_ type: T.Type) -> T? {
+            try? JSONDecoder().decode(type, from: Data(code.utf8))
+        }
+        func present(_ value: String) -> Bool { !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var card: Self
+        switch language {
+        case "calendar-event-draft":
+            guard let event = read(Event.self), present(event.title), present(event.time) else { return nil }
+            card = Self(title: "Calendar draft", icon: "calendar", body: event.title, eventTime: event.time)
+            func add(_ label: String, _ value: String?) {
+                if let value, present(value) { card.fields.append(Field(label: label, value: value)) }
+            }
+            add("Calendar", event.calendarName.flatMap { present($0) ? $0 : nil } ?? "Calendar")
+            add("Location", event.location)
+            for (index, person) in (event.attendees ?? []).enumerated() {
+                guard present(person.email) else { return nil }
+                let contact = present(person.name) ? person.name + " <" + person.email + ">" : person.email
+                add(index == 0 ? "Organizer" : "Guest", contact)
+            }
+            add("Description", event.description)
+            add("Invite note", event.draft ?? event.body)
+            add("Reminder", event.reminder)
+            add("Source", event.source)
+            add("Visibility", event.visibility)
+            add("Availability", event.availability)
+        case "gmail-draft":
+            guard let mail = read(Mail.self), !mail.to.isEmpty, mail.to.allSatisfy(present) else { return nil }
+            card = Self(title: "Email draft", icon: "envelope", body: mail.body)
+            for (label, addresses) in [("To", mail.to), ("Cc", mail.cc ?? []), ("Bcc", mail.bcc ?? [])] where !addresses.isEmpty {
+                card.fields.append(Field(label: label, value: addresses.joined(separator: ", ")))
+            }
+            card.fields.append(Field(label: "Subject", value: mail.subject))
+        case "x-tweet-draft", "linkedin-post-draft":
+            guard let post = read(Post.self), let root = read(Profile.self) else { return nil }
+            let x = language == "x-tweet-draft"
+            card = Self(title: x ? "X post draft" : "LinkedIn post draft", icon: "square.and.pencil", body: post.body)
+            if let author = post.profile?.authorName ?? root.authorName { card.fields.append(Field(label: "From", value: author)) }
+            if x, let handle = post.profile?.handle ?? root.handle {
+                card.fields.append(Field(label: "Account", value: handle.hasPrefix("@") ? handle : "@" + handle))
+            } else if !x, let headline = post.profile?.headline ?? root.headline {
+                card.fields.append(Field(label: "Headline", value: headline))
+            }
+        case "imessage-draft", "slack-draft", "linkedin-draft":
+            guard let thread = read(Thread.self), let body = thread.draft ?? thread.body else { return nil }
+            let sms = language == "imessage-draft", slack = language == "slack-draft"
+            let service = sms ? "iMessage" : slack ? "Slack" : "LinkedIn"
+            card = Self(title: service + " draft", icon: "bubble.left", body: body)
+            if slack {
+                let channel = thread.channel ?? "channel"
+                card.fields = [Field(label: "Workspace", value: thread.workspace ?? "Slack"),
+                               Field(label: "Channel", value: channel.hasPrefix("#") ? channel : "#" + channel)]
+            } else {
+                guard let to = thread.to, present(to) else { return nil }
+                card.fields = [Field(label: "To", value: to)]
+            }
+            for entry in thread.messages ?? [] {
+                let label: String
+                if sms {
+                    guard entry.sender == "me" || entry.sender == "them" else { return nil }
+                    label = entry.sender == "me" ? "Me" : "Them"
+                } else {
+                    guard let name = entry.name, present(name) else { return nil }
+                    label = name
+                }
+                card.context.append(Field(label: label + (entry.timestamp.map { " · " + $0 } ?? ""), value: entry.message))
+            }
+            for paths in [thread.attachment, thread.attachments, thread.attachmentPath, thread.attachmentPaths] {
+                if let paths { card.attachments += paths.values }
+            }
+        default: return nil
+        }
+        return present(card.body) ? card : nil
+    }
+}
+
+
 /// An Aside reply as native blocks: headings, lists, quotes, code, rules and GFM tables, like Aside on the Mac.
 struct MarkdownBlocks: View {
     let text: String
@@ -16,6 +147,7 @@ extension MarkdownBlocks {
         case list([Item])
         case quote([Block])
         case code(language: String, code: String)
+        case preview(ReplyDraft)
         case rule
         case table(header: [AttributedString], alignments: [TextAlignment], rows: [[AttributedString]])
     }
@@ -95,15 +227,17 @@ extension MarkdownBlocks {
                 blocks.append(.rule); i += 1
             case .fence(let marker, let language, let indent):
                 // An unclosed fence runs to the end, so a streaming reply shows its code as it arrives.
-                var code: [String] = []
+                var code: [String] = [], closed = false
                 i += 1
                 while i < lines.count {
                     let line = lines[i], t = trimmed(line)
                     i += 1
-                    if t.hasPrefix(marker), t.allSatisfy({ $0 == marker.first }) { break }
+                    if t.hasPrefix(marker), t.allSatisfy({ $0 == marker.first }) { closed = true; break }
                     code.append(String(line.dropFirst(min(indent, line.prefix(while: { $0 == " " }).count))))
                 }
-                blocks.append(.code(language: language, code: code.joined(separator: "\n")))
+                let source = code.joined(separator: "\n")
+                if closed, let draft = ReplyDraft.decode(language, source) { blocks.append(.preview(draft)) }
+                else { blocks.append(.code(language: language, code: source)) }
             case .quote:
                 var inner: [String] = []
                 while i < lines.count {
@@ -283,6 +417,8 @@ private struct BlockView: View {
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1.5).fill(Color.ink.opacity(0.18)).frame(width: 3)
                 }
+        case .preview(let draft):
+            DraftCard(draft: draft)
         case .code(let language, let code):
             CodeBlock(language: language, code: code)
         case .rule:
@@ -325,6 +461,92 @@ private struct ListBlock: View {
                 .foregroundStyle(done ? Color.activity : .secondary)
                 .accessibilityLabel(done ? "Done" : "Not done")
         }
+    }
+}
+
+private struct RequestDraftChangesKey: EnvironmentKey {
+    static let defaultValue: ((String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var requestDraftChanges: ((String) -> Void)? {
+        get { self[RequestDraftChangesKey.self] }
+        set { self[RequestDraftChangesKey.self] = newValue }
+    }
+}
+
+private struct DraftCard: View {
+    let draft: ReplyDraft
+    @Environment(\.requestDraftChanges) private var requestChanges
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(draft.title, systemImage: draft.icon)
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            if let time = draft.eventTime {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: draft.body).font(.body.weight(.semibold))
+                    Text(verbatim: time).font(.subheadline)
+                }.fixedSize(horizontal: false, vertical: true)
+                Divider()
+            }
+            if !draft.fields.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                    ForEach(draft.fields.indices, id: \.self) { index in
+                        let field = draft.fields[index]
+                        GridRow(alignment: .firstTextBaseline) {
+                            Text(verbatim: field.label).foregroundStyle(.secondary)
+                            Text(verbatim: field.value)
+                        }.accessibilityElement(children: .combine)
+                    }
+                }.font(.footnote)
+            }
+            ForEach(draft.context.indices, id: \.self) { index in
+                let entry = draft.context[index]
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: entry.label).font(.caption.weight(.medium))
+                    Text(verbatim: entry.value).font(.subheadline)
+                }
+                .foregroundStyle(.secondary).padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(Color.ink.opacity(0.18)).frame(width: 3) }
+                .accessibilityElement(children: .combine)
+            }
+            if draft.eventTime == nil {
+                Divider()
+                Text(verbatim: draft.body).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(draft.attachments.indices, id: \.self) { index in
+                Label { Text(verbatim: draft.attachments[index]) } icon: { Image(systemName: "paperclip") }
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 16) {
+                Button {
+                    UIPasteboard.copyLocally(draft.copyText)
+                    copied = true
+                } label: {
+                    Label(copied ? "Copied" : (draft.eventTime == nil ? "Copy body" : "Copy details"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(copied ? Color.activity : .secondary)
+                .sensoryFeedback(.success, trigger: copied) { _, now in now }
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if !Task.isCancelled { copied = false }
+                }
+                Spacer(minLength: 0)
+                if let requestChanges {
+                    Button { requestChanges(draft.title) } label: {
+                        Text("Request changes").frame(minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityHint("Adds a revision prompt to the composer without sending it.")
+                }
+            }
+            .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
+        .background(Color.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -445,6 +667,35 @@ extension MarkdownBlocks {
         let fence = parse("Run:\n   ```swift\n   let x = 1\n     indented")
         guard fence.count == 2, case .code("swift", let code) = fence[1] else { return assertionFailure("unterminated fence") }
         assert(code == "let x = 1\n  indented")
+        let mail = #"{"to":["a@example.org"],"cc":["b"],"bcc":["c"],"subject":"Trip","body":"One\n**Two**"}"#
+        let sms = #"{"to":"Sam","messages":[{"sender":"them","message":"When?"}],"body":"Soon","attachmentPath":"a","attachments":["b","c"]}"#
+        let cards = parse("Before\n```gmail-draft\n\(mail)\n```\n~~~imessage-draft\n\(sms)\n~~~\nAfter")
+        guard cards.count == 4, cards[0] == .paragraph(inline("Before")), cards[3] == .paragraph(inline("After")),
+              case .preview(let email) = cards[1], case .preview(let message) = cards[2] else { return assertionFailure("draft boundaries") }
+        assert(email.title == "Email draft" && email.copyText == email.body)
+        let event = #"{"title":"Review","time":"Tue, 9 AM EDT","calendarName":"Work","location":"Room 4","attendees":[{"name":"A","email":"a@example.org"},{"name":"B","email":"b@example.org"}],"description":"Agenda","body":"Join us","reminder":"10 min","visibility":"Private","availability":"Busy","source":"Work"}"#
+        guard case .preview(let invite)? = parse("~~~calendar-event-draft\n\(event)\n~~~").first else { return assertionFailure("event") }
+        assert(invite.eventTime == "Tue, 9 AM EDT" && invite.body == "Review")
+        assert(invite.fields.map(\.label) == ["Calendar", "Location", "Organizer", "Guest", "Description", "Invite note", "Reminder", "Source", "Visibility", "Availability"])
+        assert(invite.copyText.contains("Guest: B <b@example.org>") && invite.copyText.contains("Invite note: Join us"))
+        let shortEvent = ReplyDraft.decode("calendar-event-draft", #"{"title":"Holiday","time":"All day"}"#)
+        assert(shortEvent?.copyText == "Holiday\nAll day\nCalendar: Calendar")
+        assert(email.fields.map(\.value) == ["a@example.org", "b", "c", "Trip"] && email.body == "One\n**Two**")
+        assert(message.context.first?.value == "When?" && message.attachments == ["b", "c", "a"] && message.body == "Soon")
+        let post = #"{"profile":{"authorName":"Ana","handle":"ana","avatarUrl":"https://example.org/photo"},"body":"Hello"}"#
+        assert(ReplyDraft.decode("x-tweet-draft", post)?.fields.map(\.value) == ["Ana", "@ana"])
+        assert(ReplyDraft.decode("x-tweet-draft", #"{"handle":"@ana","body":"Hi"}"#)?.fields.first?.value == "@ana")
+        assert(ReplyDraft.decode("linkedin-post-draft", #"{"headline":"Editor","body":"Hi"}"#)?.fields.first?.value == "Editor")
+        assert(ReplyDraft.decode("slack-draft", #"{"draft":"Hi"}"#)?.fields.map(\.value) == ["Slack", "#channel"])
+        let linked = #"{"to":"Sam","messages":[{"name":"Sam","timestamp":"2026-07-01T09:00:00Z","message":"Hi"}],"draft":"Hello"}"#
+        assert(ReplyDraft.decode("linkedin-draft", linked)?.context.first?.value == "Hi")
+        assert(parse("```gmail-draft\n\(mail)") == [.code(language: "gmail-draft", code: mail)])
+        for (language, raw) in [("calendar-event-draft", #"{"title":"No time"}"#), ("calendar-event-draft", #"{"title":" ","time":"Now"}"#),
+                                ("unknown-draft", mail), ("gmail-draft", "{"), ("imessage-draft", "{}"),
+                                ("x-tweet-draft", #"{"body":"  "}"#), ("gmail-draft", #"{"to":"a","body":"Hi"}"#)] {
+            assert(parse("```\(language)\n\(raw)\n```") == [.code(language: language, code: raw)])
+        }
+
 
         guard case .paragraph(let cited)? = parse("See [the docs](https://example.com/a) for it. [1](https://example.com/b?x=1)").first
         else { return assertionFailure("links") }
