@@ -9,6 +9,7 @@ struct PairedMac: Codable, Identifiable, Hashable, Sendable {
     var api: API
     var name: String
     var renamed = false   // you chose the name: the Mac's own no longer replaces it
+    var routes: RouteRules?   // nil: the default
     var added = Date.now
     var id: String { api.pin }
 }
@@ -56,7 +57,29 @@ struct PairingKeychain: Secrets {
     }
 }
 
+/// A notification you tapped: which session, on which Mac. Two Macs can use the same session ID, so it is never without one.
+struct Tap: Equatable, Sendable { let mac, session: String }
+
 @MainActor @Observable final class Macs {
+    /// Waits until its Mac is on screen, and only that Mac's screen takes it.
+    private(set) var tap: Tap?
+    /// A tapped notification came from a Mac that isn't paired any more.
+    var tapLost = false
+
+    func follow(_ tap: Tap) {
+        self.tap = tap
+        settleTap()
+    }
+    private func settleTap() {
+        guard let tap, problem == nil else { return } // a locked Keychain: once it can be read
+        if all.contains(where: { $0.id == tap.mac }) { select(tap.mac) } else { self.tap = nil; tapLost = true }
+    }
+    func takeTap(for mac: String) -> String? {
+        guard let tap, tap.mac == mac else { return nil }
+        self.tap = nil
+        return tap.session
+    }
+
     private(set) var all: [PairedMac] = []
     private(set) var selected: String?
     /// The Keychain couldn't be read. The pairings are still there.
@@ -90,8 +113,10 @@ struct PairingKeychain: Secrets {
             problem = nil
             let ids = Set(all.map(\.id))
             Route.paired.withLock { $0 = ids }
+            for mac in all { apply(mac) }
             let last = defaults.string(forKey: Self.choice)
             selected = all.first { $0.id == last }?.id ?? all.first?.id
+            settleTap()
         } catch { problem = error.localizedDescription }
     }
 
@@ -137,6 +162,7 @@ struct PairingKeychain: Secrets {
         if let index = all.firstIndex(where: { $0.id == mac.id }) { all[index] = mac } else { all.append(mac) }
         let id = api.pin
         Route.paired.withLock { _ = $0.insert(id) }
+        apply(mac)
         select(id)
     }
 
@@ -144,6 +170,18 @@ struct PairingKeychain: Secrets {
         guard all.contains(where: { $0.id == id }) else { return }
         selected = id
         defaults.set(id, forKey: Self.choice)
+    }
+
+    private func apply(_ mac: PairedMac) { let rules = mac.routes ?? RouteRules(); mac.api.route.state.withLock { $0.rules = rules } }
+
+    /// Which ways to this Mac you allow. It never turns Connect from Anywhere on.
+    func allow(_ id: String, _ rules: RouteRules) {
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        var mac = all[index]
+        mac.routes = rules.isDefault ? nil : rules
+        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) }
+        all[index] = mac
+        apply(mac) // at once, also when it couldn't be saved
     }
 
     /// `chosen`: by you. The name the Mac gives itself never replaces that one.

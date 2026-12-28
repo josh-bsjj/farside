@@ -1,13 +1,20 @@
 import SwiftUI
 import VisionKit
 import AVFoundation
+import UserNotifications
 
 @main struct Farside: App {
-    @State private var macs = Macs()
+    @State private var macs: Macs
+    @State private var reach: Reach
+    private let taps: Taps
     @Environment(\.scenePhase) private var phase
     init() {
         Remote.prepare()
         (ThisDevice.id, ThisDevice.name) = (DeviceID.load(), UIDevice.current.name)
+        let macs = Macs(), reach = Reach(), taps = Taps(macs)
+        (_macs, _reach, self.taps) = (State(initialValue: macs), State(initialValue: reach), taps)
+        reach.returned = { Chats.returned($0) }
+        UNUserNotificationCenter.current().delegate = taps // before the launch ends, or a tap that starts the app is lost
     }
 
     var body: some Scene {
@@ -24,12 +31,34 @@ import AVFoundation
                     Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
+                .environment(reach)
+                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
+                    Button("OK", role: .cancel) {}
+                } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
                 .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected) }
                 .onChange(of: phase) {
                     cover(phase == .background); Remote.phase(phase)
                     if phase == .active, macs.problem != nil { macs.load() }
+                    // Back on screen: every Mac at once, each on its own. The one on screen first, for its tunnel.
+                    if phase == .active {
+                        reach.watch { macs.all.map(\.api) }
+                        for mac in macs.all { reach.check(mac.api, quietly: true) }
+                    } else if phase == .background { reach.pause() }
                 }
         }
+    }
+}
+
+// Farside's own notices (Alerts in Chats.swift) name their Mac and session.
+private final class Taps: NSObject, UNUserNotificationCenterDelegate {
+    private let macs: Macs
+    init(_ macs: Macs) { self.macs = macs }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let mac = info["mac"] as? String, let session = info["session"] as? String else { return }
+        await macs.follow(Tap(mac: mac, session: session))
     }
 }
 

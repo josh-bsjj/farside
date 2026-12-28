@@ -190,7 +190,7 @@ test('real Swift client, TLS pin, one-use QR, model, history and actions on loop
   const dir = mkdtempSync(join(tmpdir(),'sidecar-test-'));
   t.after(() => rmSync(dir, { recursive:true }));
   const binary = join(dir,'client');
-  execFileSync('swiftc',['iOS/API.swift','Tests/Client.swift','-o',binary]);
+  execFileSync('swiftc',['iOS/API.swift','iOS/Reach.swift','Tests/Client.swift','-o',binary]);
   const calls = [];
   const hosts = ['127.0.0.1'];
   const file = join(dir, 'pairing.json');

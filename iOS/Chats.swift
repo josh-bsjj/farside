@@ -19,6 +19,7 @@ struct Chats: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var showDisconnectConfirmation = false
     @State private var showMacs = false
+    @Environment(Reach.self) private var reach
 
     init(mac: PairedMac, macs: Macs) {
         self.mac = mac
@@ -26,9 +27,13 @@ struct Chats: View {
         _store = State(initialValue: Stores.of(mac.api))
     }
 
+    /// A Mac answers again: its list and open conversation load now. Nothing you wrote is sent.
+    static func returned(_ mac: String) { Stores.refresh(mac) }
+
     /// Forgets one Mac: its pairing, its keys, and everything saved from it. The others aren't touched.
-    static func forget(_ mac: PairedMac, _ macs: Macs) {
+    static func forget(_ mac: PairedMac, _ macs: Macs, _ reach: Reach) {
         Stores.drop(mac.id)
+        reach.forget(mac.id)
         AppUpdate.shared.forget(mac: mac.id)
         Remote.forget(mac.id)
         macs.remove(mac.id)
@@ -60,7 +65,7 @@ struct Chats: View {
             titleVisibility: .visible
         ) {
             Button("Disconnect", role: .destructive) {
-                Self.forget(mac, macs)
+                Self.forget(mac, macs, reach)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -71,8 +76,10 @@ struct Chats: View {
             }
         }
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
-        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs) } }
+        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs, reach) } }
         .onAppear { Stores.show(store) }
+        .onChange(of: macs.tap, initial: true) { if let session = macs.takeTap(for: mac.id) { store.show(session) } }
+        .onChange(of: macs.selected, initial: true) { if macs.selected == mac.id, reach.status[mac.id]?.isConnected != true { reach.check(mac.api) } }
         .task {
             await store.loadInitialDataIfNeeded()
             await AppUpdate.shared.refresh(api: store.api)
@@ -481,6 +488,13 @@ private enum Stores {
         UNUserNotificationCenter.current().setBadgeCount(store.unreadCount)
     }
     static func isShown(_ store: ChatsStore) -> Bool { shown === store }
+    static func refresh(_ mac: String) {
+        guard let store = all[mac], isShown(store) else { return } // another Mac's loads when you show it
+        Task {
+            await store.refreshSessions(userInitiated: false)
+            if let open = store.activeDetailChatID { await store.loadHistory(for: open, userInitiated: false) }
+        }
+    }
     static func drop(_ mac: String) {
         guard let store = all.removeValue(forKey: mac) else { return }
         store.cancelAllWork()
@@ -519,7 +533,18 @@ private final class ChatsStore {
     var modelsError: String?
 
     // New chat drafts (survive returning to list while pending)
-    var drafts: [NewChatDraft] = []
+    var drafts: [NewChatDraft] = [] { didSet { if drafts.map(\.promptText) != oldValue.map(\.promptText) { saveSoon() } } }
+
+    /// When the list on screen came from the Mac, once it couldn't be loaded again: then it is an old one.
+    private(set) var listedAt: Date?
+    private var listFailed = false
+    var staleSince: Date? { listFailed && !sessions.isEmpty ? listedAt : nil }
+
+    /// From a tapped notification. Whatever else is open, drafts included, stays underneath.
+    func show(_ session: String) {
+        guard path.last != .chat(session) else { return }
+        path.append(.chat(session))
+    }
 
     // Per-chat detail state
     var messagesByChat: [String: [Message]] = [:]
@@ -552,6 +577,8 @@ private final class ChatsStore {
             sessions = saved.sessions
             composerTextByChat = saved.drafts
             readOnPhone = saved.read ?? [:]
+            listedAt = saved.at
+            drafts = (saved.waiting ?? []).map { NewChatDraft(id: $0.id, promptText: $0.text) }
         }
     }
 
@@ -568,7 +595,10 @@ private final class ChatsStore {
     }
 
     // On the phone only, in the app's cache folder, readable only while the phone is unlocked.
-    private struct Saved: Codable { var sessions: [Chat]; var drafts: [String: String]; var read: [String: String]? }
+    private struct Saved: Codable {
+        struct Waiting: Codable { let id: UUID, text: String }   // a new session you haven't sent: text only
+        var sessions: [Chat]; var drafts: [String: String]; var read: [String: String]?; var at: Date?; var waiting: [Waiting]?
+    }
     private var cacheURL: URL { Macs.cache(api.pin) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
@@ -579,7 +609,9 @@ private final class ChatsStore {
             guard let self, !Task.isCancelled, !self.disconnected else { return }
             let ids = Set(self.sessions.map(\.id))
             let saved = Saved(sessions: self.sessions, drafts: self.composerTextByChat.filter { !$0.value.isEmpty },
-                              read: self.readOnPhone.filter { ids.contains($0.key) })
+                              read: self.readOnPhone.filter { ids.contains($0.key) }, at: self.listedAt,
+                              // Not a fork: without the session it continues, it would be another message.
+                              waiting: self.drafts.filter { $0.fork == nil && !$0.isSending && !$0.promptText.isEmpty }.map { .init(id: $0.id, text: $0.promptText) })
             try? JSONEncoder().encode(saved).write(to: self.cacheURL, options: [.atomic, .completeFileProtection])
         }
     }
@@ -726,6 +758,7 @@ private final class ChatsStore {
             // The Mac answered: hand this phone its update session now, so Update on iPhone works anywhere later.
             if !AppUpdate.shared.hasSession { Task { await AppUpdate.shared.refresh(api: api) } }
             hasLoadedSessions = true
+            (listedAt, listFailed) = (.now, false)
             sessionsError = nil
             backgroundSyncIssue = nil
             backgroundFailures = 0
@@ -737,6 +770,7 @@ private final class ChatsStore {
             if isCancellation(error) { return false }
             guard generation == sessionsGeneration else { return false }
             let message = friendlyErrorMessage(error)
+            listFailed = true
             if userInitiated || !hasLoadedSessions {
                 sessionsError = message
             } else {
@@ -1403,6 +1437,10 @@ private struct SessionListView: View {
                 problem = nil
                 Task { await store.refreshSessions(userInitiated: true) }
             }, onDismiss: { problem = nil; store.sessionsError = nil; store.backgroundSyncIssue = nil })
+        }
+        if let since = store.staleSince {
+            Label("Saved list from \(since.formatted(.relative(presentation: .named)))", systemImage: "clock.arrow.circlepath")
+                .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 6)
         }
         let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let drafts = store.visibleDraftsInList.filter { term.isEmpty || $0.listTitle.localizedCaseInsensitiveContains(term) }
@@ -2847,6 +2885,7 @@ private enum Alerts {
             content.title = chat.title
             content.body = body
             content.sound = .default
+            content.userInfo = ["mac": mac, "session": chat.id]
             center.add(UNNotificationRequest(identifier: "farside-\(mac.prefix(12))-\(chat.id)-\(chat.updatedAt)", content: content, trigger: nil))
         }
     }

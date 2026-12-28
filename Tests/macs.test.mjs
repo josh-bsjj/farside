@@ -13,7 +13,7 @@ test('one device, two Macs: migration in place, and nothing of one ever reaches 
   const dir = mkdtempSync(join(tmpdir(), 'sidecar-macs-')), hosts = ['127.0.0.1'], got = { A:[], B:[] }, setups = [];
   t.after(() => rmSync(dir, { recursive:true }));
   const binary = join(dir, 'macs');
-  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Macs.swift', 'Tests/MacsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
+  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Macs.swift', 'iOS/Reach.swift', 'Tests/MacsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
   for (const name of ['A', 'B']) {
     const pem = identity(hosts), file = join(dir, name + '.json'), pin = new X509Certificate(pem).fingerprint256.replaceAll(':', '').toLowerCase();
     const { code } = invite(file, hosts, pin, name);
@@ -21,6 +21,7 @@ test('one device, two Macs: migration in place, and nothing of one ever reaches 
       got[name].push(prompt ?? action);
       if (action === 'sessions') return [{ id:'same-id', title:name, status:'idle', updatedAt:'2026-09-01T00:00:00Z' }];
       if (prompt === 'slow') await new Promise(r => setTimeout(r, 1500));
+      if (prompt === 'lost') bridge.servers[0].closeAllConnections();
       return { id:'same-id', answer:`${name}: ${prompt}` };
     }, 60_000);
     t.after(bridge.close);
@@ -44,6 +45,7 @@ test('one device, two Macs: migration in place, and nothing of one ever reaches 
     child.stdin.end(setups.map(s => JSON.stringify(s)).join('\n') + '\n');
   });
   assert.match(out, /ok/);
-  assert.equal(got.A.filter(x => x === 'slow').length, 1, 'sent once');
+  for (const once of ['slow', 'lost']) assert.equal(got.A.filter(x => x === once).length, 1, once + ': sent once');
+  assert.deepEqual([...got.A, ...got.B].filter(x => /^leak/.test(x)), [], 'nothing went over a way that was shut out');
   assert.ok(!got.B.includes('slow') && !got.B.includes('for A') && !got.A.includes('quick'));
 });
