@@ -361,17 +361,12 @@ private enum ResignBridge {
     }
 }
 
-/// A List section for re-signing on this iPhone: Re-sign on iPhone, the pairing file, and the questions a run asks
-/// (Apple ID, 2FA code, which certificate to revoke). Updates (`PhoneResign.install`) ask through this section too,
-/// so show it while one runs.
+/// A List section for re-signing on this iPhone: Re-sign on iPhone and the pairing file. `ResignQuestions` asks what a run
+/// needs to know.
 struct ResignSection: View {
     @State private var resign = PhoneResign.shared
     @State private var importing = false
     @State private var importError: String?
-    @State private var appleID = PhoneResign.appleID ?? ""
-    @State private var password = ""
-    @State private var remember = true
-    @State private var code = ""
 
     var body: some View {
         Section {
@@ -394,52 +389,6 @@ struct ResignSection: View {
                 importError = nil
                 do { try resign.importPairingFile(picked.get()) } catch { importError = error.localizedDescription }
             }
-            // Closing a question any other way counts as Cancel, so the signer never waits forever.
-            .sheet(isPresented: Binding(get: { if case .signIn = resign.ask { true } else { false } },
-                                        set: { if !$0 { resign.signIn(nil) } })) { signIn }
-            .alert("Verification Code", isPresented: Binding(get: { if case .code = resign.ask { true } else { false } },
-                                                             set: { if !$0 { resign.answer(nil) } })) {
-                if case .code(let f) = resign.ask {
-                    if f.unknown {
-                        Button("Send to My Devices") { resign.answer("devices") }
-                    } else {
-                        TextField("Code", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
-                        Button("Verify") { resign.answer("code:\(code)"); code = "" }.disabled(code.isEmpty)
-                    }
-                    if let n = f.numbers.first(where: { $0.id != f.selected }) ?? f.numbers.first {
-                        Button("Text \(n.number)") { resign.answer("sms:\(n.id)") }
-                    }
-                }
-                Button("Cancel", role: .cancel) { resign.answer("abort"); code = "" }
-            } message: {
-                if case .code(let f) = resign.ask {
-                    Text(f.unknown ? "That didn't work. Get a new code another way." : f.sms ? "Enter the code Apple texted you." : "Enter the code shown on your other Apple devices.")
-                }
-            }
-            .confirmationDialog("Too Many Certificates", isPresented: Binding(get: { if case .revoke = resign.ask { true } else { false } },
-                                                                             set: { if !$0 { resign.answer(nil) } }),
-                                titleVisibility: .visible) {
-                if case .revoke(let certs) = resign.ask {
-                    ForEach(certs) { c in
-                        Button("Revoke \(c.machine ?? c.name ?? "certificate")", role: .destructive) { resign.answer(#"["\#(c.serial)"]"#) }
-                    }
-                }
-                Button("Cancel", role: .cancel) { resign.answer("[]") }
-            } message: {
-                Text("Your Apple ID has the most development certificates it can. Farside needs its own. Revoke one that nothing uses: apps signed with a revoked certificate stop opening until they're re-signed. Don't revoke your Mac's or another sideloading app's.")
-            }
-            // A failed run says so at once; Copy Details gives the error report (no password, Apple ID or tokens).
-            .alert("Re-signing didn't finish", isPresented: Binding(get: { resign.lastError != nil }, set: { if !$0 { resign.lastError = nil } })) {
-                if let d = resign.details {
-                    Button("Copy Details") {
-                        let info = Bundle.main.infoDictionary
-                        UIPasteboard.copyLocally("Farside \(info?["CFBundleShortVersionString"] as? String ?? "–") (\(info?["CFBundleVersion"] as? String ?? "–"))\n\(resign.lastError ?? "")\n\n\(d)")
-                    }
-                }
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text((resign.lastError ?? "") + (resign.details == nil ? "" : "\n\nDetails under Re-sign on iPhone show what happened."))
-            }
             if let d = resign.details, resign.stage == nil {
                 DisclosureGroup("Details") {
                     Text(d).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
@@ -450,6 +399,76 @@ struct ResignSection: View {
         } footer: {
             Text(resign.result ?? importError
                  ?? "Renews Farside for 7 more days without the Mac. It needs Wi-Fi, the LocalDevVPN app and a pairing file made once on a Mac. Farside closes and reopens; your data stays.")
+        }
+    }
+}
+
+/// The questions a run asks: Apple ID, 2FA code, which certificate to revoke. On the whole app, not on the screen that started
+/// the run: you can go back, change tabs or show another Mac meanwhile, and the signer still gets its answer.
+struct ResignQuestions: ViewModifier {
+    @Environment(Navigation.self) private var navigation
+    @State private var resign = PhoneResign.shared
+    @State private var appleID = PhoneResign.appleID ?? ""
+    @State private var password = ""
+    @State private var remember = true
+    @State private var code = ""
+    @State private var clear = false   // no sheet is in the way: iOS shows one thing at a time
+
+    private var shown: PhoneResign.Ask? { clear ? resign.ask : nil }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: resign.ask != nil) {
+                clear = false
+                guard resign.ask != nil else { return }
+                await navigation.closeSheets()
+                if !Task.isCancelled { clear = true }
+            }
+        // Closing a question any other way counts as Cancel, so the signer never waits forever.
+        .sheet(isPresented: Binding(get: { if case .signIn = shown { true } else { false } },
+                                    set: { if !$0 { resign.signIn(nil) } })) { signIn }
+        .alert("Verification Code", isPresented: Binding(get: { if case .code = shown { true } else { false } },
+                                                         set: { if !$0 { resign.answer(nil) } })) {
+            if case .code(let f) = resign.ask {
+                if f.unknown {
+                    Button("Send to My Devices") { resign.answer("devices") }
+                } else {
+                    TextField("Code", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode)
+                    Button("Verify") { resign.answer("code:\(code)"); code = "" }.disabled(code.isEmpty)
+                }
+                if let n = f.numbers.first(where: { $0.id != f.selected }) ?? f.numbers.first {
+                    Button("Text \(n.number)") { resign.answer("sms:\(n.id)") }
+                }
+            }
+            Button("Cancel", role: .cancel) { resign.answer("abort"); code = "" }
+        } message: {
+            if case .code(let f) = resign.ask {
+                Text(f.unknown ? "That didn't work. Get a new code another way." : f.sms ? "Enter the code Apple texted you." : "Enter the code shown on your other Apple devices.")
+            }
+        }
+        .confirmationDialog("Too Many Certificates", isPresented: Binding(get: { if case .revoke = shown { true } else { false } },
+                                                                         set: { if !$0 { resign.answer(nil) } }),
+                            titleVisibility: .visible) {
+            if case .revoke(let certs) = resign.ask {
+                ForEach(certs) { c in
+                    Button("Revoke \(c.machine ?? c.name ?? "certificate")", role: .destructive) { resign.answer(#"["\#(c.serial)"]"#) }
+                }
+            }
+            Button("Cancel", role: .cancel) { resign.answer("[]") }
+        } message: {
+            Text("Your Apple ID has the most development certificates it can. Farside needs its own. Revoke one that nothing uses: apps signed with a revoked certificate stop opening until they're re-signed. Don't revoke your Mac's or another sideloading app's.")
+        }
+        // A failed run says so at once; Copy Details gives the error report (no password, Apple ID or tokens).
+        .alert("Re-signing didn't finish", isPresented: Binding(get: { resign.lastError != nil && navigation.sheets == 0 }, set: { if !$0 { resign.lastError = nil } })) {
+            if let d = resign.details {
+                Button("Copy Details") {
+                    let info = Bundle.main.infoDictionary
+                    UIPasteboard.copyLocally("Farside \(info?["CFBundleShortVersionString"] as? String ?? "–") (\(info?["CFBundleVersion"] as? String ?? "–"))\n\(resign.lastError ?? "")\n\n\(d)")
+                }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text((resign.lastError ?? "") + (resign.details == nil ? "" : "\n\nDetails under Re-sign on iPhone show what happened."))
         }
     }
 

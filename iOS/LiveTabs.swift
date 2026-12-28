@@ -136,7 +136,7 @@ struct LiveTabsWatch: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(isPresented: $open) { LiveTabsViewer(live: live, running: running, api: api, chatID: chatID) }
+            .fullScreenCover(isPresented: $open) { LiveTabsViewer(live: live, running: running, api: api, chatID: chatID).makesWay() }
             .onChange(of: running) { if running { live.clear() } }
             .task(id: "\(active)-\(live.pinned ?? "")") { if active { await live.watch(api, chatID: chatID) } }
     }

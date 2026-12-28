@@ -35,12 +35,13 @@ import UserNotifications
                     Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
+                .modifier(ResignQuestions())
                 .environment(reach).environment(push).environment(navigation)
                 .task { await push.readAccess(); push.start() } // each launch: Apple may have a new token
                 .alert("Not Saved", isPresented: Binding(get: { macs.unsaved != nil }, set: { if !$0 { macs.unsaved = nil } }), presenting: macs.unsaved) { _ in
                     Button("OK", role: .cancel) {}
                 } message: { Text($0) }
-                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
+                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost && navigation.sheets == 0 }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
                 .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected); navigation.settings = [] } // Settings shows the new Mac's

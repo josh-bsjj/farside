@@ -111,7 +111,7 @@ struct MacsView: View {
         .tint(Color.ink)
         .task { for mac in macs.all { reach.check(mac.api, quietly: true) } }
         .fullScreenCover(isPresented: $adding) {
-            Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) } cancel: { adding = false }
+            Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) } cancel: { adding = false }.makesWay()
         }
     }
 }

@@ -8,6 +8,35 @@ import SwiftUI
     var settings: [Setting] = []
 
     func open(_ setting: Setting) { (settings, tab) = ([setting], .settings) }
+
+    /// Sheets and covers on screen (`makesWay`), and the call to close them.
+    fileprivate(set) var sheets = 0
+    fileprivate(set) var closing = 0
+
+    /// Closes what lies over the app, so what comes next is seen: a session from a tapped notification, or a question. Returns
+    /// once they are gone.
+    func closeSheets() async {
+        guard sheets > 0 else { return }
+        closing += 1
+        for _ in 0..<30 where sheets > 0 { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .milliseconds(300)) // iOS is done with the last one a moment later
+    }
+}
+
+extension View {
+    /// On what a sheet or cover shows: it closes when something else has to be seen.
+    func makesWay() -> some View { modifier(MakesWay()) }
+}
+
+private struct MakesWay: ViewModifier {
+    @Environment(Navigation.self) private var navigation: Navigation?
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        content
+            .onAppear { navigation?.sheets += 1 }
+            .onDisappear { navigation?.sheets -= 1 }
+            .onChange(of: navigation?.closing) { dismiss() }
+    }
 }
 
 /// How a screen is shown. The same screens work as a sheet with its own Done, as a tab, and pushed inside Settings.

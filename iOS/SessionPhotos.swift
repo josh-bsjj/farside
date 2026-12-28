@@ -127,7 +127,7 @@ struct SessionPhoto: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Open attached photo")
                 .fullScreenCover(isPresented: $enlarged) {
-                    PhotoViewer(preview: preview) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }
+                    PhotoViewer(preview: preview) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }.makesWay()
                 }
             } else if failed {
                 Button("Photo unavailable · Retry", systemImage: "arrow.clockwise") { failed = false; attempt += 1 }

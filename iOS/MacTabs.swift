@@ -63,7 +63,7 @@ struct MacTabs: View {
         }
         .tint(ink).task { if tabs == nil { await load() } }
         .fullScreenCover(item: $watched) { tab in
-            LiveTabsViewer(live: LiveTabs([.init(id: tab.target ?? "", title: tab.title, url: tab.url, shortened: tab.shortened)]), running: true, api: api)
+            LiveTabsViewer(live: LiveTabs([.init(id: tab.target ?? "", title: tab.title, url: tab.url, shortened: tab.shortened)]), running: true, api: api).makesWay()
         }
         .task(id: copiedID) { guard copiedID != nil else { return }; try? await Task.sleep(for: .seconds(1.5)); if !Task.isCancelled { copiedID = nil } }
     }

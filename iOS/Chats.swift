@@ -93,6 +93,7 @@ struct Chats: View {
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
         .onAppear { Stores.show(store) }
         .onChange(of: macs.tap, initial: true) { if let tap = macs.takeTap(for: mac.id) {
+            Task { await navigation.closeSheets() } // or the session opens behind one
             navigation.tab = .sessions
             if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } }
         } }
@@ -1408,9 +1409,9 @@ private struct SessionListView: View {
             }
         }
         .sheet(isPresented: $showProjects) {
-            ProjectsView(list: projects, scope: store.scope, macName: macName, problem: store.projectsError, load: { await store.refreshProjects() }) { store.scope = $0 }
+            ProjectsView(list: projects, scope: store.scope, macName: macName, problem: store.projectsError, load: { await store.refreshProjects() }) { store.scope = $0 }.makesWay()
         }
-        .sheet(isPresented: $showTabs) { MacTabs(api: store.api) }
+        .sheet(isPresented: $showTabs) { MacTabs(api: store.api).makesWay() }
         .alert(permanent ? "Delete session permanently?" : "Archive session?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { session in
@@ -2024,8 +2025,8 @@ private struct TaskComposer: View {
         }
         .onAppear { if draft.picksModel { draft.picksModel = false; models = true } }
         .onDisappear { preflight?.cancel(); preflight = nil; checking = false }
-        .sheet(isPresented: $models) { ModelPickerSheet(store: store, selection: $draft.modelSelection) }
-        .sheet(isPresented: $tabs) { MacTabs(api: store.api) { draft.promptText.addReference($0) } }
+        .sheet(isPresented: $models) { ModelPickerSheet(store: store, selection: $draft.modelSelection).makesWay() }
+        .sheet(isPresented: $tabs) { MacTabs(api: store.api) { draft.promptText.addReference($0) }.makesWay() }
         .alert("Give this session full access?", isPresented: $confirmFullAccess) {
             Button("Full access", role: .destructive) { draft.fullAccess = true }
             Button("Cancel", role: .cancel) {}
@@ -2722,12 +2723,12 @@ private struct ChatDetailView: View {
             }
         }
         .sheet(isPresented: $showTabs) {
-            MacTabs(api: store.api) { tab in composerTextBinding.wrappedValue.addReference(tab) }
+            MacTabs(api: store.api) { tab in composerTextBinding.wrappedValue.addReference(tab) }.makesWay()
         }
         .sheet(isPresented: $showExtras) {
-            TaskExtras(api: store.api, chatID: chatID, messages: messages.map(\.text))
+            TaskExtras(api: store.api, chatID: chatID, messages: messages.map(\.text)).makesWay()
         }
-        .sheet(item: $openStep) { step in StepDetailSheet(api: store.api, chatID: chatID, step: step) }
+        .sheet(item: $openStep) { step in StepDetailSheet(api: store.api, chatID: chatID, step: step).makesWay() }
         .confirmationDialog(removing == true ? "Delete this session?" : "Archive this session?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
@@ -3574,7 +3575,7 @@ private struct AddContext: View {
                     } catch where !Task.isCancelled { skillsError = error.localizedDescription }
                     catch {}
                 }
-            }.tint(Color.ink)
+            }.tint(Color.ink).makesWay()
         }
     }
 }
