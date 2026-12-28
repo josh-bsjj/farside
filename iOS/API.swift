@@ -148,7 +148,10 @@ struct PendingTurn {
     }
 }
 
-struct ModelChoice: Codable, Hashable { let provider, id, name: String }
+struct ModelChoice: Codable, Hashable {
+    let provider, id, name: String
+    var effort, speed: String?   // only on the Mac's default: what a new session gets when you choose none
+}
 struct Receipt: Codable { let id: String; let answer: String? }
 struct AppStatus: Codable {
     struct Build: Codable { let commit, subject: String; var built, date: String? }

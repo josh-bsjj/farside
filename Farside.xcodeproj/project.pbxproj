@@ -15,6 +15,7 @@
 		64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A65480E569ED1071532475C /* PhoneResign.swift */; };
 		812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */; };
 		960D2DAD396829A271F10FD6 /* MacTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DC9B793AE5444718D81094 /* MacTabs.swift */; };
+		B95A6876CFEB240DCE16CA09 /* ModelPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8633EEBD029C765631B7CE55 /* ModelPicker.swift */; };
 		BD05ECF3611559904B770880 /* Chats.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD4CD823853AD4685D794B4 /* Chats.swift */; };
 		CBAF2A47349EAE96564B3CFE /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AFFC3A438B8559FC962F631 /* API.swift */; };
 		D9053640383BF354833EDFD7 /* AppUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A7A6BFB91833220B1EB782 /* AppUpdate.swift */; };
@@ -32,6 +33,7 @@
 		6B6459B2EB162D20B403F714 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		7AFFC3A438B8559FC962F631 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		84CB3EB5D865167E32E44868 /* Farside.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Farside.swift; sourceTree = "<group>"; };
+		8633EEBD029C765631B7CE55 /* ModelPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPicker.swift; sourceTree = "<group>"; };
 		B43F8351A9855E91863C60B3 /* LiveTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTabs.swift; sourceTree = "<group>"; };
 		BCD4CD823853AD4685D794B4 /* Chats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chats.swift; sourceTree = "<group>"; };
 		CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPhotos.swift; sourceTree = "<group>"; };
@@ -55,6 +57,7 @@
 				B43F8351A9855E91863C60B3 /* LiveTabs.swift */,
 				68DC9B793AE5444718D81094 /* MacTabs.swift */,
 				E5620B5EA0A44251338FA69D /* Markdown.swift */,
+				8633EEBD029C765631B7CE55 /* ModelPicker.swift */,
 				1A65480E569ED1071532475C /* PhoneResign.swift */,
 				2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */,
 				CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */,
@@ -107,7 +110,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					C833B96F14F3DEA4907B85A4 = {
 						ProvisioningStyle = Automatic;
@@ -180,6 +183,7 @@
 				2C99ABF482A26AF191413029 /* LiveTabs.swift in Sources */,
 				960D2DAD396829A271F10FD6 /* MacTabs.swift in Sources */,
 				EABFD809D91BD04DB8341456 /* Markdown.swift in Sources */,
+				B95A6876CFEB240DCE16CA09 /* ModelPicker.swift in Sources */,
 				64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */,
 				812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */,
 				3E5A08799C57A6CC2993027E /* SessionPhotos.swift in Sources */,

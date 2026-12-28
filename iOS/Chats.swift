@@ -175,55 +175,6 @@ private enum ChatStatusKind: Equatable {
     }
 }
 
-private enum ModelSelection: Hashable {
-    case macDefault
-    case discovered(ModelChoice)
-    case manual(provider: String, id: String)
-
-    var apiModel: ModelChoice? {
-        switch self {
-        case .macDefault:
-            return nil
-        case .discovered(let choice):
-            return choice
-        case .manual(let provider, let id):
-            let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedProvider.isEmpty, !trimmedID.isEmpty else { return nil }
-            return ModelChoice(provider: trimmedProvider, id: trimmedID, name: trimmedID)
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .macDefault:
-            return "Mac default"
-        case .discovered(let choice):
-            return choice.displayName
-        case .manual(let provider, let id):
-            let p = provider.trimmingCharacters(in: .whitespacesAndNewlines)
-            let i = id.trimmingCharacters(in: .whitespacesAndNewlines)
-            return p.isEmpty ? i : "\(p) / \(i)"
-        }
-    }
-}
-
-private extension ModelChoice {
-    var displayName: String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? id : trimmed
-    }
-
-    var subtitleText: String? {
-        let p = provider.trimmingCharacters(in: .whitespacesAndNewlines)
-        let i = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        if p.isEmpty && i == displayName { return nil }
-        if p.isEmpty { return i }
-        if i == displayName { return p }
-        return "\(p) · \(i)"
-    }
-}
-
 private enum RunningActionMode: String, CaseIterable, Identifiable {
     case queue
     case steer
@@ -409,6 +360,19 @@ private final class ChatsStore {
     var hasLoadedModels = false
     var isLoadingModels = false
     var modelsError: String?
+    /// The Mac lists its default model first (models() in Mac/catalog.mjs).
+    var macDefaultModel: ModelChoice? { discoveredModels.first }
+    /// The models of your latest sessions, without the default, which has its own row.
+    var recentModels: [ModelChoice] {
+        var seen = Set([macDefaultModel].compactMap { $0.map { [$0.provider, $0.id] } }), out: [ModelChoice] = []
+        for chat in sessions.filter({ $0.origin == nil }).sorted(by: { ($0.lastRunAt ?? $0.updatedAt) > ($1.lastRunAt ?? $1.updatedAt) }) {
+            guard let used = chat.modelChoice, seen.insert([used.provider, used.id]).inserted,
+                  let listed = discoveredModels.first(where: { $0.provider == used.provider && $0.id == used.id }) else { continue }
+            out.append(listed)
+            if out.count == 3 { break }
+        }
+        return out
+    }
 
     // New chat drafts (survive returning to list while pending)
     var drafts: [NewChatDraft] = []
@@ -1672,21 +1636,22 @@ private struct TaskComposer: View {
                     HStack(spacing: 8) {
                         Button { models = true } label: {
                             HStack(spacing: 5) {
-                                Text(draft.modelSelection.shortLabel).lineLimit(1)
+                                Text((draft.modelSelection.apiModel ?? store.macDefaultModel)?.label ?? "Mac default")
+                                    .lineLimit(1).truncationMode(.middle) // keeps the provider readable
                                 Image(systemName: "chevron.down").font(.caption2.bold())
                             }
-                        }.frame(minHeight: 44).accessibilityLabel("Model, \(draft.modelSelection.shortLabel)")
+                        }.frame(minHeight: 44).accessibilityLabel("Model, \((draft.modelSelection.apiModel ?? store.macDefaultModel)?.label ?? "Mac default")")
                         Spacer()
                         Menu {
                             Picker("Effort", selection: $draft.effort) {
-                                Text("Mac default").tag(nil as String?)
+                                Text(RunOption.macDefault(store.macDefaultModel?.effort)).tag(nil as String?)
                                 ForEach(["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultrabrowse"], id: \.self) {
-                                    Text($0.capitalized).tag(Optional($0))
+                                    Text(RunOption.name($0)).tag(Optional($0))
                                 }
                             }.pickerStyle(.menu)
                             Picker("Speed", selection: $draft.speed) {
-                                Text("Mac default").tag(nil as String?)
-                                ForEach(["default", "fast", "ultrafast"], id: \.self) { Text($0.capitalized).tag(Optional($0)) }
+                                Text(RunOption.macDefault(store.macDefaultModel?.speed)).tag(nil as String?)
+                                ForEach(["default", "fast", "ultrafast"], id: \.self) { Text(RunOption.name($0)).tag(Optional($0)) }
                             }.pickerStyle(.menu)
                             // Aside's permission modes: Guard asks before sensitive actions; Full access never asks.
                             Picker("Permission", selection: Binding(get: { draft.fullAccess },
@@ -1696,7 +1661,7 @@ private struct TaskComposer: View {
                             }.pickerStyle(.menu)
                         } label: {
                             HStack(spacing: 5) {
-                                Text(([draft.fullAccess ? "Full access" : nil] + [draft.effort, draft.speed].map { $0?.capitalized })
+                                Text(([draft.fullAccess ? "Full access" : nil] + [draft.effort, draft.speed].map { $0.map(RunOption.name) })
                                     .compactMap { $0 }.joined(separator: " · "))
                                     .lineLimit(1)
                                 Image(systemName: "slider.horizontal.3")
@@ -1755,7 +1720,12 @@ private struct TaskComposer: View {
         }
         .onAppear { if draft.picksModel { draft.picksModel = false; models = true } }
         .onDisappear { preflight?.cancel(); preflight = nil; checking = false }
-        .sheet(isPresented: $models) { ModelPickerSheet(store: store, selection: $draft.modelSelection) }
+        .sheet(isPresented: $models) {
+            ModelPickerSheet(models: store.discoveredModels, recent: store.recentModels, macDefault: store.macDefaultModel,
+                             isLoading: store.isLoadingModels, error: store.modelsError,
+                             refresh: { await store.refreshModels() }, selection: $draft.modelSelection)
+        }
+        .task { await store.refreshModels() } // each time: the button names the Mac's default, which can change
         .sheet(isPresented: $tabs) { MacTabs(api: store.api) { draft.promptText.addReference($0) } }
         .alert("Give this session full access?", isPresented: $confirmFullAccess) {
             Button("Full access", role: .destructive) { draft.fullAccess = true }
@@ -1856,190 +1826,6 @@ private struct ComposerSurface: ViewModifier {
                 .overlay(shape.stroke(.primary.opacity(0.15), lineWidth: 0.6))
                 .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
         }
-    }
-}
-
-private struct ModelPickerSheet: View {
-    @Bindable var store: ChatsStore
-    @Binding var selection: ModelSelection
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var filterText = ""
-    @State private var manualProvider = ""
-    @State private var manualModelID = ""
-
-    private var filteredModels: [ModelChoice] {
-        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return store.discoveredModels }
-        return store.discoveredModels.filter { model in
-            model.displayName.localizedCaseInsensitiveContains(query) ||
-            model.id.localizedCaseInsensitiveContains(query) ||
-            model.provider.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    private var canApplyManual: Bool {
-        !manualProvider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !manualModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button {
-                        selection = .macDefault
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Mac default")
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                Text("Use the default model configured on your Mac.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if selection == .macDefault {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(Color.ink)
-                            }
-                        }
-                    }
-                }
-
-                Section {
-                    if store.isLoadingModels && store.discoveredModels.isEmpty {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Loading models from Mac…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                    } else if let error = store.modelsError, store.discoveredModels.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(error)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Button("Retry") {
-                                Task { await store.refreshModels() }
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
-                        .padding(.vertical, 4)
-                    } else if store.discoveredModels.isEmpty {
-                        Text("No discovered models reported by your Mac.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else if filteredModels.isEmpty {
-                        Text("No models match \"\(filterText)\".")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(filteredModels, id: \.self) { choice in
-                            Button {
-                                selection = .discovered(choice)
-                                dismiss()
-                            } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(choice.displayName)
-                                            .font(.body)
-                                            .foregroundStyle(.primary)
-                                        if let subtitle = choice.subtitleText {
-                                            Text(subtitle)
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    Spacer()
-                                    if selection == .discovered(choice) {
-                                        Image(systemName: "checkmark")
-                                            .fontWeight(.semibold)
-                                            .foregroundStyle(Color.ink)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    HStack {
-                        Text("Discovered on Mac")
-                        Spacer()
-                        if store.isLoadingModels {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Button("Refresh") {
-                                Task { await store.refreshModels() }
-                            }
-                            .font(.caption.weight(.medium))
-                            .textCase(nil)
-                        }
-                    }
-                } footer: {
-                    Text("From the Mac’s cache and recent sessions. Aside checks access when you send.").font(.footnote).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    TextField("Provider (e.g. anthropic)", text: $manualProvider)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    TextField("Model ID", text: $manualModelID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-
-                    Button {
-                        let provider = manualProvider.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let modelID = manualModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !provider.isEmpty, !modelID.isEmpty else { return }
-                        selection = .manual(provider: provider, id: modelID)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text("Use Manual Model")
-                                .fontWeight(.medium)
-                            Spacer()
-                            if case .manual = selection {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                            }
-                        }
-                    }
-                    .disabled(!canApplyManual)
-                } header: {
-                    Text("Manual")
-                } footer: {
-                    Text("Enter an unlisted model from the Mac.").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .listStyle(.plain)
-            .navigationTitle("Model")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Filter models")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .onAppear {
-                if case .manual(let provider, let id) = selection {
-                    manualProvider = provider
-                    manualModelID = id
-                }
-            }
-            .task {
-                await store.loadModelsIfNeeded()
-            }
-        }
-        .tint(Color.ink)
-        .presentationDetents([.large])
     }
 }
 
@@ -2390,13 +2176,13 @@ private struct ChatDetailView: View {
                          : chat == nil && store.routineRuns.contains(chatID) ? "Routine run" : displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(StatusSubtitle(text: isBusy ? (status == .queued ? "Queued" : status == .suspended ? "Waiting for you on the Mac" : "Working")
-                                     : chat?.project ?? chat?.modelID))
+                                     : chat?.project ?? chat?.modelLabel))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if let chat {
                         if let project = chat.project { Text(project) }
-                        if let model = chat.modelID { Text([chat.provider, model].compactMap { $0 }.joined(separator: " / ")) }
+                        if let model = chat.modelLabel { Text(model) }
                         if chat.effort != nil || chat.speed != nil {
                             Text([chat.effort.map { "Effort: \($0)" }, chat.speed.map { "Speed: \($0)" }].compactMap { $0 }.joined(separator: " · "))
                         }
@@ -2475,7 +2261,7 @@ private struct ChatDetailView: View {
         .alert("Couldn’t update the session", isPresented: Binding(get: { removeError != nil }, set: { if !$0 { removeError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(removeError ?? "") }
-        .alert(chat?.modelID ?? "Mac default model", isPresented: $showModelInfo) {
+        .alert(chat?.modelLabel ?? "Mac default model", isPresented: $showModelInfo) {
             Button("Continue with Another Model") { store.openFork(of: chatID, title: displayTitle, picksModel: true) }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -2565,9 +2351,9 @@ private struct ChatDetailView: View {
                     Button { showTabs = true } label: { Image(systemName: "at").frame(width: 44, height: 44).contentShape(Rectangle()) }
                         .accessibilityLabel("Add Mac tab")
                     Button { showModelInfo = true } label: {
-                        Text(chat?.modelID ?? "Mac default").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Text(chat?.modelLabel ?? "Mac default").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             .frame(minHeight: 44)
-                    }.accessibilityLabel("Model, \(chat?.modelID ?? "Mac default")")
+                    }.accessibilityLabel("Model, \(chat?.modelLabel ?? "Mac default")")
                     .accessibilityHint("Continues this session on another model")
                     Spacer()
                     Button {

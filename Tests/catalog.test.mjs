@@ -142,9 +142,9 @@ test('history follows forks and hides deleted or unknown chats', () => {
   assert.deepEqual(history(join(root, 'nope'), 'chat'), []);
 });
 
-test('models merges defaults, Aside visibility, provider catalogs, custom and used models', () => {
+test('models merges defaults, Aside visibility, catalogs of used providers, custom and recently used models', () => {
   writeFileSync(join(root, 'settings.json'), JSON.stringify({
-    defaultModel: { provider: 'claude-code', modelId: 'claude-opus-5-5', thinkingLevel: 'high' },
+    defaultModel: { provider: 'claude-code', modelId: 'claude-opus-5-5', thinkingLevel: 'high', speed: 'standard' },
     asideModelCatalog: { added: ['max', 'unknown'], removed: ['instant'] },
     customModels: [{ provider: 'ollama', id: 'llama-9', name: 'Llama 9' }],
   }));
@@ -154,6 +154,7 @@ test('models merges defaults, Aside visibility, provider catalogs, custom and us
       models: [{ id: 'normal', name: 'Normal' }, { id: 'instant', name: 'Instant' }, { id: 'max', name: 'Max' }] } },
     '["models","provider-catalog","anthropic"]': { updatedAt: 1, value: { visibleModelIds: ['claude-opus-5-5'],
       models: [{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }, { id: 'hidden-model', name: 'Hidden' }] } },
+    '["models","provider-catalog","xai"]': { updatedAt: 1 - 3 * 86400e3, value: { models: [{ id: 'grok-9', name: 'Grok 9' }] } },
     '["models","provider-catalog","demo"]': { value: { models: [{id:'basic',name:'Basic'}] } },
     '["models","provider-catalog","empty"]': { value: { visibleModelIds:[],models: [{id:'hidden'}] } },
     '["models","provider-catalog","google"]': { updatedAt: 1, value: { visibleModelIds: ['gemini-4'], models: [] } },
@@ -161,16 +162,22 @@ test('models merges defaults, Aside visibility, provider catalogs, custom and us
   writeFileSync(join(root, 'cache', 'openai-codex-models.json'), JSON.stringify({catalog:{modelIds:['test-codex']}}));
   const state = new DatabaseSync(join(root, 'state.db'));
   state.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, incognito INTEGER DEFAULT 0, model TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0)`);
-  state.prepare('INSERT INTO sessions(id, model, updated_at) VALUES (?, ?, ?)').run('s1', JSON.stringify({ provider: 'openai', modelId: 'gpt-6' }), 2);
+  state.prepare('INSERT INTO sessions(id, model, updated_at) VALUES (?, ?, ?)').run('s1', JSON.stringify({ provider: 'openai', modelId: 'gpt-6' }), Date.now() / 1000 | 0);
+  const used = (id, provider, modelId, at) => state.prepare('INSERT INTO sessions(id, model, updated_at) VALUES (?, ?, ?)')
+    .run(id, JSON.stringify({ provider, modelId }), at);
+  used('s4', 'google', 'gemini-4', 5);
+  used('s5', 'claude-code', 'claude-old', Date.now() / 1000 | 0); // retired: its provider's catalog no longer has it
+  used('s6', 'aside', 'old', Date.now() / 1000 | 0);
+  used('s7', 'ollama', 'long-ago', 5);
+  used('s8', 'xai-grok-oauth', 'grok-9', Date.now() / 1000 | 0); // used lately, but disconnected since
   state.prepare('INSERT INTO sessions(id, model, updated_at) VALUES (?, ?, ?)').run('s2', '{}', 3);
   state.prepare('INSERT INTO sessions(id, model, updated_at) VALUES (?, ?, ?)').run('s3', 'null', 4);
   state.close();
 
   assert.deepEqual(models(root), [
-    { provider: 'claude-code', id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { provider: 'claude-code', id: 'claude-opus-5-5', name: 'Claude Opus 5.5', effort: 'high', speed: 'standard' },
     { provider: 'aside', id: 'normal', name: 'Normal' },
     { provider: 'aside', id: 'max', name: 'Max' },
-    { provider: 'demo', id:'basic', name:'Basic' },
     { provider: 'google', id: 'gemini-4', name: 'gemini-4' },
     { provider: 'openai-codex', id: 'test-codex', name: 'test-codex' },
     { provider: 'ollama', id: 'llama-9', name: 'Llama 9' },
