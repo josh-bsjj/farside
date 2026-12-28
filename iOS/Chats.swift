@@ -341,6 +341,7 @@ private struct DisplayMessage: Identifiable, Hashable {
     let canCopyReply: Bool
     let canFork: Bool   // a saved reply: the Mac finds it by its event
     let images: [String]
+    let proofs: [ReplyProof]
     var steps: [Step] = []
     var notice: Notice?
     var workedMs: Double?
@@ -579,6 +580,7 @@ private final class ChatsStore {
                 startedAt: message.startedAt, endedAt: message.endedAt,
                 canCopyReply: message.role == "assistant" && endOfReply,
                 canFork: message.role == "assistant" && endOfReply && message.eventID != nil, images: message.images ?? [],
+                proofs: message.role == "assistant" ? message.proofs ?? [] : [],
                 steps: message.steps ?? [], notice: message.notice, workedMs: message.workedMs
             )
         }
@@ -2875,7 +2877,7 @@ private struct MessageBubbleView: View {
                 Label("Worked for \(Duration.milliseconds(Int(ms)).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow)))",
                       systemImage: "clock").font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(message.images, id: \.self) { path in
+            ForEach(message.images.filter { !message.proofs.map(\.ref).contains($0) }, id: \.self) { path in
                 SessionPhoto(api: api, chatID: chatID, path: path)
             }
             if !message.text.isEmpty { bubble }
@@ -2936,6 +2938,21 @@ private struct MessageBubbleView: View {
                     .background(Color.activity.opacity(0.13), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .padding(.leading, 33)
                     .accessibilityElement(children: .contain).accessibilityLabel("You, " + message.text)
+            } else if !message.proofs.isEmpty {
+                let parts = ReplyProof.parts(in: message.text, proofs: message.proofs)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        switch part {
+                        case .text(let text):
+                            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                MarkdownBlocks(text: text)
+                            }
+                        case .image(let proof):
+                            SessionPhoto(api: api, chatID: chatID, path: proof.ref, proof: proof)
+                                .id(proof.ref)
+                        }
+                    }
+                }.padding(.vertical, 3)
             } else {
                 MarkdownBlocks(text: message.text).padding(.vertical, 3)
             }

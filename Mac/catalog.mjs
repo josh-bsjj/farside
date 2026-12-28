@@ -2,7 +2,7 @@
 // Schema source: Aside daemon "bayside" event log (bayside.sqlite), state.db sessions and projects,
 // settings.json and the device cache (cache/models.json). Never reads credentials or models.json.
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -58,6 +58,33 @@ function userImages(message, metadata = []) {
   for (const parts of [message?.content, message?.details?.display]) if (Array.isArray(parts))
     for (const p of parts) if (p?.type === 'image' && MEDIA_REF.test(p.ref) && IMAGE_MIME.test(p.mimeType)) refs.add(p.ref);
   return [...refs].slice(0, MAX_IMAGES);
+}
+
+// Proofs are inline Markdown in the visible reply, not tool images or a listing of .internal.
+// Keep the exact spelling and UTF-16 offset for the phone. File availability can change without
+// a new log event, so authorize the file and check its bytes only when the phone requests it.
+const PROOF_REF = /^\.internal\/[^/\\%?#:\p{Cc}]+\.(?:[jJ][pP][eE]?[gG]|[pP][nN][gG])$/u;
+function addProofs(message, root, id) {
+  if (!message.text.includes('.internal/')) return;
+  const base = join(resolve(root), 'sessions') + '/', proofs = [];
+  // Skip code examples and escaped bangs. Only simple, single-line image links, never URLs or titles.
+  const tokens = /^(?: {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))|(`+)[^\n]*?\2|\\!|!\[([^\[\]\n]*)\]\(([^()\r\n]+)\)/gm;
+  for (const { 0: markdown, 3: alt, 4: path, index: offset } of message.text.matchAll(tokens)) {
+    if (!path) continue;
+    let ref = path.replace(/^\.\//, '');
+    if (path.startsWith(base)) {
+      const local = path.slice(base.length);
+      if (!/^\d{4}-\d\d-\d\d_/.test(local) || !local.startsWith(id + '/', 11)) continue;
+      ref = local.slice(12 + id.length);
+    }
+    if (!PROOF_REF.test(ref) || Buffer.byteLength(ref.slice('.internal/'.length)) > 255) continue;
+    proofs.push({ ref, markdown, alt, offset });
+    if (proofs.length === MAX_IMAGES) break;
+  }
+  if (proofs.length) {
+    message.proofs = proofs;
+    message.images = proofs.map(p => p.ref);
+  }
 }
 
 // Cut text never ends in half an emoji: drop a lone high surrogate before the ellipsis.
@@ -593,6 +620,8 @@ export function history(root, sessionId, limit = MAX_MESSAGES, pendingAnswer) {
         if (row.endedAt) message.endedAt = row.endedAt;
         if (row.workedMs !== undefined) message.workedMs = row.workedMs;
         if (row.images) message.images = row.images;
+        // A fork's inherited messages must not grant access to files in the new session.
+        if (row.role === 'assistant' && row.depth === 0) addProofs(message, root, sessionId);
         newest.push(message);
       }
     }
@@ -646,11 +675,12 @@ export function stepDetail(root, sessionId, callId) {
 // The original bytes of an image reference that history() shows for this session, or undefined.
 // session = {id, createdAt}. Only JPEG, PNG, GIF, WebP and HEIC up to 8 MiB, checked by their signature.
 export function historyImage(root, session, ref) {
-  if (typeof ref !== 'string' || !validId(session?.id) || !(MEDIA_REF.test(ref) || ATTACHMENT_REF.test(ref))) return;
+  if (typeof ref !== 'string' || !validId(session?.id) || !(MEDIA_REF.test(ref) || ATTACHMENT_REF.test(ref) || PROOF_REF.test(ref))) return;
   // ponytail: rebuilds the visible history per image; cache per session if a chat with many images gets slow.
-  if (!history(root, session.id, 1000)?.some(m => m.images?.includes(ref))) return;
-  const data = ref.startsWith('media/') ? mediaBlob(root, ref) : attachmentFile(root, session, ref);
-  return data && isImage(data) ? data : undefined;
+  const messages = history(root, session.id, 1000);
+  if (!messages?.some(m => m.images?.includes(ref))) return;
+  const data = ref.startsWith('media/') ? mediaBlob(root, ref) : sessionImage(root, session, ref, messages);
+  return data && (PROOF_REF.test(ref) ? isScreenshot(data) : isImage(data)) ? data : undefined;
 }
 
 function mediaBlob(root, key) {
@@ -664,26 +694,37 @@ function mediaBlob(root, key) {
   } catch { /* Older schema without blobs, or the database is busy. */ } finally { db?.close(); }
 }
 
-// Only this session's own attachments folder, never through a symbolic link.
-function attachmentFile(root, session, path) {
-  if (!existsSync(root)) return;
-  const dir = sessionStorage(realpathSync(root), session)?.dir;
-  if (!dir) return;
+// A single regular file in this session's attachments or .internal folder. Never follow links.
+function sessionImage(root, session, ref, messages) {
   let fd;
   try {
-    const folder = join(dir, 'attachments');
+    const canonical = realpathSync(root), dir = sessionStorage(canonical, session)?.dir;
+    if (!dir) return;
+    if (PROOF_REF.test(ref)) {
+      // An absolute link must name the actual dated folder, not another copy with the same id.
+      const absolute = join(resolve(root), relative(canonical, dir), ref);
+      if (!messages.some(m => m.proofs?.some(p => p.ref === ref &&
+        [ref, './' + ref, absolute].some(path => p.markdown.endsWith('](' + path + ')'))))) return;
+    }
+    const file = join(dir, ref), folder = dirname(file);
     if (realpathSync(folder) !== folder) return;
-    fd = openSync(join(dir, path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_IMAGE) return;
-    const data = readFileSync(fd);
-    return data.length <= MAX_IMAGE ? data : undefined;
+    // Bound the read even if a screenshot is still being written.
+    const data = Buffer.alloc(stat.size);
+    return readSync(fd, data) === data.length && fstatSync(fd).size === data.length ? data : undefined;
   } catch { /* Missing, a link, or unreadable. */ } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+// Browser screenshots may be JPEG even when the saved name ends in .png.
+function isScreenshot(b) {
+  return (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || b.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n';
 }
 
 function isImage(b) {
   const at = (start, end) => b.toString('latin1', start, end);
-  return (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || at(0, 8) === '\x89PNG\r\n\x1a\n' || /^GIF8[79]a$/.test(at(0, 6)) ||
+  return isScreenshot(b) || /^GIF8[79]a$/.test(at(0, 6)) ||
     (at(0, 4) === 'RIFF' && at(8, 12) === 'WEBP') || (at(4, 8) === 'ftyp' && /^(hei[cmsx]|hev[cmsx]|mif1|msf1)$/.test(at(8, 12)));
 }
 

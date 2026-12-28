@@ -111,6 +111,11 @@ struct SessionPhoto: View {
     let api: API
     let chatID: String
     let path: String
+    var proof: ReplyProof? = nil
+    private var label: String {
+        if let alt = proof?.alt, !alt.isEmpty { return alt }
+        return proof == nil ? "Attached photo" : "Screenshot"
+    }
     @State private var preview: UIImage?
     @State private var visible = false
     @State private var enlarged = false
@@ -122,15 +127,15 @@ struct SessionPhoto: View {
             if let preview {
                 Button { enlarged = true } label: {
                     Image(uiImage: preview).resizable().scaledToFit()
-                        .frame(maxWidth: 230, maxHeight: 240)
+                        .frame(maxWidth: proof == nil ? 230 : .infinity, maxHeight: proof == nil ? 240 : 340)
                         .clipShape(.rect(cornerRadius: 16))
                 }
-                .buttonStyle(.plain).accessibilityLabel("Open attached photo")
+                .buttonStyle(.plain).accessibilityLabel("Open \(label)")
                 .fullScreenCover(isPresented: $enlarged) {
-                    PhotoViewer(preview: preview) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }
+                    PhotoViewer(preview: preview, label: label, isProof: proof != nil) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }
                 }
             } else if failed {
-                Button("Photo unavailable · Retry", systemImage: "arrow.clockwise") { failed = false; attempt += 1 }
+                Button(proof == nil ? "Photo unavailable · Retry" : "Screenshot unavailable · Retry", systemImage: "arrow.clockwise") { failed = false; attempt += 1 }
                     .font(.footnote).sheetGlassButton()
             } else {
                 ProgressView().frame(width: 180, height: 135)
@@ -184,15 +189,26 @@ struct Zoomable<Content: View>: View {
 
 private struct PhotoViewer: View {
     let preview: UIImage
+    let label: String
+    let isProof: Bool
     let fetch: () async throws -> Data
     @Environment(\.dismiss) private var dismiss
     @State private var full: UIImage?
 
     var body: some View {
         NavigationStack {
-            ZoomableImage(image: full ?? preview, label: "Attached photo")
-                .background(.black).navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Done") { dismiss() } }
+            ZoomableImage(image: full ?? preview, label: label)
+                .background(.black).navigationTitle(isProof ? "Screenshot" : "Photo").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if isProof {
+                        ToolbarItem(placement: .topBarLeading) {
+                            let image = Image(uiImage: full ?? preview)
+                            ShareLink(item: image, preview: SharePreview(label, image: image))
+                                .accessibilityLabel("Share screenshot")
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
         }
         .preferredColorScheme(.dark).tint(.white)
         .task {

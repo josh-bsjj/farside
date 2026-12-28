@@ -3,6 +3,17 @@ import Foundation
 @main struct Client {
     static func main() async {
         do {
+            // The helper sends UTF-16 offsets. Identical markup in code must stay literal.
+            let tag = "![Receipt](.internal/receipt.jpg)"
+            let prefixText = "\u{1F4CE} `" + tag + "`\n"
+            let proof = ReplyProof(ref: ".internal/receipt.jpg", markdown: tag, alt: "Receipt", offset: prefixText.utf16.count)
+            let proofText = prefixText + tag + " done"
+            let rich = Message(role: "assistant", text: proofText, images: [proof.ref], proofs: [proof])
+            let decoded = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(rich))
+            guard decoded == rich,
+                  ReplyProof.parts(in: proofText, proofs: [proof, proof]) == [.text(prefixText), .image(proof), .text(" done")],
+                  ReplyProof.parts(in: "short", proofs: [proof]) == [.text("short")],
+                  ReplyProof.parts(in: proofText, proofs: []) == [.text(proofText)] else { exit(40) }
             let previous = [Message(role: "assistant", text: "Earlier")]
             let prompt = Message(role: "user", text: "Follow-up")
             let reply = Message(role: "assistant", text: "Done")
