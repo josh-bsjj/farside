@@ -429,3 +429,16 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   assert.deepEqual([existsSync(settings), existsSync(join(dir, 'SidecarPush')), load(file).devices[0].push, load(file).devices.length], [false, false, undefined, 1], 'the pairing stays');
   assert.match(readFileSync(join(home, 'asked'), 'utf8'), /remove/);
 });
+
+test('Aside asking for an app, or for your mouse and keyboard, is a plain approval that names neither', async t => {
+  const m = mac(t), a = aside(t, m.root), { got, apns } = await apple(t), w = watcher(m);
+  subscribe(m.file, m.id('phone'), wish(), jobs(), Date.now() - 60_000);
+  a.session('s'); w.look();
+  const ask = foreground => ({ scope:{ type:'computer', actions:['click'], app:{ name:'SecretApp', bundleId:'com.example.secretapp' }, ...foreground && { foreground:true } } });
+  a.ask('s', 'approval', ask(false)); await w.both(apns); await w.both(apns);
+  a.ask('s', 'approval', ask(true)); await w.both(apns);
+  assert.deepEqual(told(got), [TEXT.approval, TEXT.approval], 'one for each request');
+  assert.ok(!/secretapp/i.test(JSON.stringify(got) + JSON.stringify(w.state)), 'neither to Apple nor in what the watcher keeps');
+  a.answer('s'); got.length = 0; await w.both(apns);
+  assert.deepEqual(got, [], 'control itself is no alert');
+});
