@@ -29,6 +29,9 @@ struct PushChoice: Codable, Hashable, Sendable {
     var route = PushChoice.random(16), secret = PushChoice.random(32)
     /// When the Mac last confirmed exactly this choice. nil: it doesn't know yet.
     var synced: Date?
+    /// Which of Apple's tokens the Mac confirmed: a hash, never the token. With another one, its alerts go nowhere.
+    var told: String?
+    static func mark(_ token: String) -> String { SHA256.hash(data: Data(token.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
     static func random(_ bytes: Int) -> String { (0..<bytes).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined() }
 
@@ -165,9 +168,13 @@ enum SignedPush {
         guard let choice = mac.push else { return .off }
         guard let synced = choice.synced else { return choice.on || info[mac.id]?.on == true ? .waiting(on: choice.on) : .off }
         guard choice.on else { return .off }
+        if isUntold(choice) { return .waiting(on: true) }
         if let trouble = info[mac.id]?.problem { return .trouble(trouble) }
         return .on(synced)
     }
+
+    /// Apple gave this device another token than the Mac knows.
+    private func isUntold(_ choice: PushChoice) -> Bool { choice.on && token.map { PushChoice.mark($0) != choice.told } ?? false }
 
     /// The Mac alerts this device itself, so Farside's own notices for it would come twice.
     func covers(_ mac: String) -> Bool {
@@ -191,7 +198,7 @@ enum SignedPush {
     func turn(_ mac: String, on: Bool) { change(mac) { $0.on = on } }
     func want(_ mac: String, _ event: PushEvent, _ on: Bool) { change(mac) { $0.events[event.rawValue] = on } }
     private func change(_ mac: String, _ edit: (inout PushChoice) -> Void) {
-        macs.choose(mac) { edit(&$0); $0.synced = nil }
+        macs.choose(mac, yours: true) { edit(&$0); $0.synced = nil }
         if token == nil { start() }
         Task { await sync(mac) }
     }
@@ -204,20 +211,24 @@ enum SignedPush {
         await mine.value
     }
     private func send(_ mac: String, _ again: Bool) async {
-        guard let paired = macs.all.first(where: { $0.id == mac }), let choice = paired.push, choice.synced == nil || again else { return }
+        guard let paired = macs.all.first(where: { $0.id == mac }), let choice = paired.push, choice.synced == nil || again || isUntold(choice) else { return }
         do {
             let answer: PushInfo
+            var told: String?
             if choice.on {
                 guard let environment = ways.environment, let token else { return }
+                told = PushChoice.mark(token)
                 answer = try await ways.set(paired.api, PushWish(token: token, topic: ways.topic, environment: environment, route: choice.route, secret: choice.secret, events: choice.events))
             } else { answer = try await ways.off(paired.api) }
             // You changed your mind, paired again or removed the Mac while it answered: this says nothing about now.
             guard let now = macs.all.first(where: { $0.id == mac }), now.api == paired.api, let current = now.push else { return }
             heard(mac, answer)
-            if current.on == choice.on, current.events == choice.events, answer.on == choice.on { macs.choose(mac) { $0.synced = .now } }
+            if current.on == choice.on, current.events == choice.events, answer.on == choice.on { macs.choose(mac) { ($0.synced, $0.told) = (.now, told) } }
             if !isWanted { ways.unregister() }
         } catch {
             guard macs.all.contains(where: { $0.api == paired.api }) else { return }
+            // It was reached and said no, say because its key is for another build now: then it doesn't alert this device.
+            if choice.on, (error as? ConnectionError)?.isAnswer == true { macs.choose(mac) { $0.synced = nil } }
             missed(mac, error)
         }
     }
@@ -246,6 +257,14 @@ enum SignedPush {
         oldHelpers.remove(mac.id)
         guard mac.push?.on == true || mac.push?.synced == nil && mac.push != nil else { return }
         let before = line.removeValue(forKey: mac.id)
-        Task { await before?.value; _ = try? await ways.off(mac.api); if !macs.all.contains(where: { $0.id == mac.id }) { API.forget(mac.id) }; if !isWanted { ways.unregister() } }
+        Task {
+            await before?.value
+            guard !macs.all.contains(where: { $0.id == mac.id }) else { return } // paired again meanwhile: the old access is gone
+            // Your rules for this Mac went with it, and hold for this last message too.
+            mac.api.route.state.withLock { $0.rules = mac.routes ?? RouteRules() }
+            _ = try? await ways.off(mac.api)
+            if !macs.all.contains(where: { $0.id == mac.id }) { API.forget(mac.id) }
+            if !isWanted { ways.unregister() }
+        }
     }
 }

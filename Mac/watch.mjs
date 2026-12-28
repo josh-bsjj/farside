@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { accountKey } from './aside.mjs';
 import { load, update } from './devices.mjs';
-import { agent, configuration, EVENTS, message, pause, sender, signer, syncWatcher, verdict, writePrivate } from './push.mjs';
+import { agent, configuration, lane, message, pause, sender, signer, syncWatcher, verdict, wanted, writePrivate } from './push.mjs';
 
 const EVERY = 4000, OLD = 10 * 60_000, SETTLE = 30_000, BATCH = 400, MOST_OPEN = 200, MOST_SEEN = 500, MOST_QUEUED = 100, HOURLY = 60;
 const NEEDS = { sessions:['id','status','incognito','ephemeral','archived_at','parent_id','trigger','suspension'],
@@ -144,50 +144,65 @@ export function enqueue(state, devices, events, now = Date.now()) {
 }
 
 /// Sends what is due. Everything is checked again first: the device, its choice, its token, and whether the alert still stands.
+/// Each device's alerts go in order, all devices at the same time: one that has to wait doesn't hold up another.
 export async function dispatch(file, state, db, apns, now = Date.now()) {
   if (state.hold > now) return;
   state.hold = undefined;
-  for (const item of [...state.queue]) {
-    if (item.next > now) continue;
-    const drop = () => { state.queue = state.queue.filter(q => q !== item); };
-    const paired = load(file), device = paired.account === state.account && paired.devices.find(d => d.id === item.device), push = device?.push;
-    if (!push || hash(push.secret) !== item.secret || item.event.expires <= now || item.event.kind !== 'test' && !push.events[item.event.kind]) { drop(); continue; }
-    if (item.event.kind !== 'test') {
-      const still = stands(db, item.event, now);
-      if (still === 'no') { drop(); continue; }
-      if (still === 'wait') continue;
-      const hour = state.sent.filter(s => s?.device === item.device && now - s.at < 3600_000).length;
-      if (hour >= HOURLY) { drop(); continue; } // something is wrong: never a flood
-    }
-    const answer = await apns.send(push.environment, message(push, item.event, now)), what = verdict(answer);
-    const tell = status => update(file, s => {
-      const me = s.devices.find(d => d.id === item.device);
-      if (me?.push?.token !== push.token) return false; // registered again meanwhile
-      if (item.event.kind === 'test') { me.push.last = { at:now, status }; delete me.push.test; } else return false;
-    });
-    if (what === 'sent') {
-      state.sent = [...state.sent, item.event.kind === 'test' ? item.event.id : { device:item.device, at:now }].slice(-300);
-      state.problem = undefined;
-      tell('accepted'); drop();
-    } else if (what === 'gone') {
-      // Apple names the time since when the token is dead. A registration newer than that stays.
-      update(file, s => {
-        const me = s.devices.find(d => d.id === item.device);
-        if (me?.push?.token !== push.token || answer.since && me.push.at > answer.since) return false;
-        delete me.push;
-      });
-      drop();
-    } else if (what === 'setup') {
-      // The key, team or app is wrong for every alert: say so, and don't keep knocking.
-      state.problem = 'key'; state.hold = now + 15 * 60_000;
-      tell('refused'); if (item.event.kind === 'test') drop();
-      return;
-    } else if (what === 'later' && item.tries < 8) {
-      item.next = now + pause(item.tries++, answer.wait);
-      // Only this device's alert waits, unless Apple's server itself asks for quiet.
-      if (answer.status === 503 || answer.reason === 'TooManyProviderTokenUpdates') { state.hold = Math.min(item.next, now + 5 * 60_000); return; }
-    } else { tell('failed'); drop(); }
+  const mine = {};
+  for (const item of state.queue) if (item.next <= now) (mine[item.device] ??= []).push(item);
+  const done = await Promise.allSettled(Object.values(mine).map(async items => { for (const item of items) if (!await one(file, state, db, apns, item, now)) return; }));
+  const failed = done.find(d => d.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+// Returns whether this device's next alert may go now.
+async function one(file, state, db, apns, item, now) {
+  const drop = () => { state.queue = state.queue.filter(q => q !== item); return true; };
+  const paired = load(file), device = paired.account === state.account && paired.devices.find(d => d.id === item.device), push = device?.push;
+  if (!push || hash(push.secret) !== item.secret || item.event.expires <= now || item.event.kind !== 'test' && !push.events[item.event.kind]) return drop();
+  const change = edit => update(file, s => {
+    const me = s.devices.find(d => d.id === item.device);
+    if (me?.push?.token !== push.token || me.push.topic !== push.topic || me.push.environment !== push.environment) return false; // registered again meanwhile
+    return edit(me);
+  });
+  // The key was set up for another build since: this registration can't work any more. The app sees that it is gone, and why.
+  if (!configuration(file)?.topics[push.topic]?.includes?.(push.environment)) { change(me => { delete me.push; }); return drop(); }
+  if (state.refused?.[lane(push)] > now) return false;
+  if (item.event.kind !== 'test') {
+    const still = stands(db, item.event, now);
+    if (still === 'no') return drop();
+    if (still === 'wait') return true;
+    const hour = state.sent.filter(s => s?.device === item.device && now - s.at < 3600_000).length;
+    if (hour >= HOURLY) return drop(); // something is wrong: never a flood
   }
+  const answer = await apns.send(push.environment, message(push, item.event, now)), what = verdict(answer);
+  const tell = status => item.event.kind === 'test' && change(me => { me.push.last = { at:now, status }; delete me.push.test; });
+  if (what === 'sent') {
+    state.sent = [...state.sent, item.event.kind === 'test' ? item.event.id : { device:item.device, at:now }].slice(-300);
+    if (state.refused) delete state.refused[lane(push)];
+    tell('accepted');
+    return drop();
+  }
+  if (what === 'gone') {
+    // Apple names the time since when the token is dead. A registration newer than that stays.
+    change(me => { if (answer.since && me.push.at > answer.since) return false; delete me.push; });
+    return drop();
+  }
+  if (what === 'setup') {
+    // The key or team is wrong for every device with this build: say so, and don't keep knocking. Other builds go on.
+    state.refused = { ...state.refused, [lane(push)]:now + 15 * 60_000 };
+    tell('refused');
+    if (item.event.kind === 'test') drop();
+    return false;
+  }
+  if (what === 'later' && item.tries < 8) {
+    item.next = now + pause(item.tries++, answer.wait);
+    // Only this device waits, unless Apple's server itself asks for quiet.
+    if (answer.status === 503 || answer.reason === 'TooManyProviderTokenUpdates') state.hold = Math.min(item.next, now + 5 * 60_000);
+    return false;
+  }
+  tell('failed');
+  return drop();
 }
 
 /// One look: what is new, and for whom. `again` (kept between looks) holds the open database.
@@ -212,7 +227,7 @@ export function look(file, root, state, again, now = Date.now()) {
 
 export async function run(file, { apns, account = accountKey, rootOf = id => join(homedir(), '.aside/u', String(id)), wait = t => new Promise(r => setTimeout(r, t)), rounds = Infinity } = {}) {
   const place = join(dirname(file), 'push-state.json');
-  let state, saved, asked = 0, root, again = {}, alive = 0;
+  let state, saved, asked = 0, retry = 0, root, again = {}, alive = 0;
   try { state = JSON.parse(readFileSync(place, 'utf8')); } catch { /* the first time */ }
   const shut = () => { again.db?.close(); again = {}; };
   try { for (let i = 0; i < rounds; i++) {
@@ -221,7 +236,7 @@ export async function run(file, { apns, account = accountKey, rootOf = id => joi
     const paired = existsSync(file) ? load(file) : undefined;
     if (!c || !paired?.devices.some(d => d.push)) return; // nobody wants alerts: end, and stay ended
     try {
-      if (!root || now - asked > 60_000) {
+      if ((!root || now - asked > 60_000) && now >= retry) {
         const { id, identity } = await account();
         asked = now;
         // Signed in as someone else: that person's sessions are none of these devices' business.
@@ -229,7 +244,7 @@ export async function run(file, { apns, account = accountKey, rootOf = id => joi
         else {
           root = rootOf(id);
           if (state?.account !== identity) state = blank(identity);
-          if (state.problem === 'account') state.problem = undefined;
+          if (['account', 'aside'].includes(state.problem)) state.problem = undefined;
         }
       }
       if (root) {
@@ -239,7 +254,11 @@ export async function run(file, { apns, account = accountKey, rootOf = id => joi
         // go out again; its collapse ID makes it replace the first one.
         if (again.db && state?.queue.length) try { await dispatch(file, state, again.db, apns, now); } catch { /* the next look */ }
       }
-    } catch { state = { ...state ?? blank(paired.account), problem:'aside' }; } // Aside's tool didn't answer
+    } catch {
+      // Aside's tool didn't answer. Without knowing who is signed in, nothing is read or sent. What was seen so far stays.
+      root = undefined; shut(); retry = now + 15_000;
+      state = { ...state ?? blank(paired.account), problem:'aside' };
+    }
     const text = JSON.stringify({ ...state, alive:0 });
     if (text !== saved || now - alive > 60_000) { writePrivate(place, { ...state, alive:now }); saved = text; alive = now; }
   } } finally { shut(); }
@@ -256,6 +275,7 @@ if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
     key.fill(0);
     await run(file, { apns:sender(token) });
     syncWatcher(file, agent);
-    process.exit(0);
+    // A device turned alerts on just as this one was ending: not a clean end, so launchd starts it again.
+    process.exit(wanted(file) ? 1 : 0);
   } catch { console.error('Farside alerts stopped. Run Notifications.command to check the key.'); process.exit(1); } // never what went wrong inside: it could name a session
 }

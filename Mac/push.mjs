@@ -62,13 +62,22 @@ export const agent = {
   installed: () => existsSync(plist),
 };
 
+export const wanted = file => !!configuration(file) && existsSync(file) && load(file).devices.some(d => d.push);
+
 /// Runs the watcher only while a device wants alerts. After every change of devices or registrations. `fresh`: new files.
+/// Always the installed watcher, next to pairing.json, also when a command calls this from the source folder.
 export function syncWatcher(file, jobs = agent, fresh = false) {
-  const wanted = !!configuration(file) && existsSync(file) && load(file).devices.some(d => d.push);
-  if (!wanted) { jobs.stop(); rmSync(files(file).state, { force:true }); }
-  else if (fresh || !jobs.installed()) return jobs.start(files(file).program, join(import.meta.dirname, 'watch.mjs'));
+  // Stopped under the lock, so a device that turns alerts on at that moment comes before, and keeps it, or after, and starts it.
+  if (existsSync(file)) update(file, state => {
+    if (!configuration(file) || !state.devices.some(d => d.push)) { jobs.stop(); rmSync(files(file).state, { force:true }); }
+    return false;
+  });
+  if (wanted(file) && (fresh || !jobs.installed())) return jobs.start(files(file).program, join(dirname(file), 'watch.mjs'));
   return true;
 }
+
+/// Everything one kind of build shares: when Apple refuses the key for it, that says nothing about another.
+export const lane = push => push.topic + ' ' + push.environment;
 
 // MARK: what a device may ask for itself. `device`: the signed-in one, never a name from the request.
 
@@ -78,7 +87,7 @@ export function info(file, device, now = Date.now()) {
   const c = configuration(file), { push } = load(file).devices.find(d => d.id === device) ?? {}, state = readJSON(files(file).state);
   return { configured:!!c, topics:c?.topics ?? {}, on:!!push, events:push?.events, environment:push?.environment, at:push?.at,
     // The watcher says every minute that it runs, and what is wrong.
-    problem:!push ? undefined : !c ? 'setup' : state?.problem ?? (now - (state?.alive ?? push.at) > 180_000 ? 'stopped' : undefined),
+    problem:!push ? undefined : !c ? 'setup' : state?.problem ?? (state?.refused?.[lane(push)] ? 'key' : undefined) ?? (now - (state?.alive ?? push.at) > 180_000 ? 'stopped' : undefined),
     last:push?.last };
 }
 
@@ -97,7 +106,7 @@ export function subscribe(file, device, wish, jobs = agent, now = Date.now()) {
     const old = me.push;
     // The same device and secret: it keeps what it was already told. `since`: nothing from before you turned it on.
     me.push = { token, topic, environment, route, secret, at:now, since:old?.secret === secret ? old.since : now,
-      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last } };
+      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last }, ...old?.tested && { tested:old.tested } };
   });
   if (saved === false) throw new Problem('This device is no longer paired with your Mac.');
   if (!syncWatcher(file, jobs)) throw new Problem('macOS didn’t start the alerts on your Mac. Try again.');
@@ -114,7 +123,8 @@ export function askTest(file, device, now = Date.now()) {
   const asked = update(file, state => {
     const me = state.devices.find(d => d.id === device);
     if (!me?.push) return false;
-    if (now - (me.push.test?.at ?? 0) < 10_000) throw new Problem('A test is on its way. Wait a moment.');
+    if (now - (me.push.tested ?? 0) < 30_000) throw new Problem('A test just went out. Wait half a minute.');
+    me.push.tested = now; // stays after it was sent
     me.push.test = { id:randomUUID(), at:now };
   });
   if (asked === false) throw new Problem('Turn alerts on for this Mac first.');
@@ -176,7 +186,7 @@ export function sender(token, hosts = HOSTS, options = {}) {
   const once = (environment, { headers, body }, again) => new Promise(done => {
     let status = 0, wait, text = '', stream;
     const end = result => { clearTimeout(late); done(result); };
-    const late = setTimeout(() => { stream?.close(); end({ status:0 }); }, 20_000);
+    const late = setTimeout(() => { stream?.close(); end({ status:0 }); }, 10_000);
     try { stream = session(environment).request({ ...headers, authorization:'bearer ' + token(Date.now(), again), 'content-type':'application/json' }); }
     catch { return end({ status:0 }); }
     stream.on('response', h => { status = h[':status']; wait = Number(h['retry-after']) || undefined; });

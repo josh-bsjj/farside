@@ -50,7 +50,7 @@ import UserNotifications
                     if phase == .active {
                         reach.watch { macs.all.map(\.api) }
                         for mac in macs.all { reach.check(mac.api, quietly: true) }
-                        Task { await push.readAccess(); if push.token == nil { push.start() }; for mac in macs.all where mac.push?.synced == nil { Task { await push.sync(mac.id) } } }
+                        Task { await push.readAccess(); if push.token == nil { push.start() }; for mac in macs.all { Task { await push.sync(mac.id) } } }
                     } else if phase == .background { reach.pause() }
                 }
         }

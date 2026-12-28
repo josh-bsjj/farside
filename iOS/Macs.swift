@@ -189,14 +189,14 @@ struct Tap: Equatable, Sendable {
     private func apply(_ mac: PairedMac) { let rules = mac.routes ?? RouteRules(); mac.api.route.state.withLock { $0.rules = rules } }
 
     /// Your choice of alerts from one Mac. The first change makes its random values.
-    func choose(_ id: String, _ edit: (inout PushChoice) -> Void) {
+    func choose(_ id: String, yours: Bool = false, _ edit: (inout PushChoice) -> Void) {
         guard let index = all.firstIndex(where: { $0.id == id }) else { return }
         var mac = all[index], choice = mac.push ?? PushChoice()
         edit(&choice)
         guard mac.push != choice else { return }
         mac.push = choice
-        if (try? secrets.read(Self.account(id))) != nil { try? save(mac) }
         all[index] = mac
+        keep(mac, yours ? "Your choice of alerts from \(mac.name)" : nil)
     }
 
     /// Which ways to this Mac you allow. It never turns Connect from Anywhere on.

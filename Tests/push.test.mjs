@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, verify } from 'node:crypto';
 import { createServer } from 'node:http2';
+import { closeSync, constants, openSync } from 'node:fs';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { identity, invite, serve } from '../Mac/bridge.mjs';
 import { add, load, remove, removeAll, update } from '../Mac/devices.mjs';
-import { askTest, conversation, EVENTS, info, message, pause, resolve, sender, signer, subscribe, syncWatcher, unsubscribe, verdict } from '../Mac/push.mjs';
+import { askTest, conversation, EVENTS, info, message, pause, resolve, sender, signer, subscribe, syncWatcher, unsubscribe, verdict, wanted } from '../Mac/push.mjs';
 import { blank, dispatch, enqueue, look, observe, open, run, stands } from '../Mac/watch.mjs';
 
 const hex = n => randomBytes(n).toString('hex'), TOPIC = 'com.example.farside';
@@ -254,8 +255,8 @@ test('Apple\'s answers: a dead token goes, a wrong key is said, the rest is trie
   answers[p.token] = { status:410, reason:'Unregistered', timestamp:Date.now() }; a.turn('s'); await tick();
   assert.deepEqual([info(m.file, m.id('phone')).on, info(m.file, m.id('pad')).on], [false, true]);
   // The key is wrong: said, and Apple is left alone.
-  answers[q.token] = { status:403, reason:'InvalidProviderToken' }; a.turn('s'); await tick(); a.turn('s'); assert.deepEqual([await tick(), w.state.problem], [[], 'key']);
-  delete answers[q.token]; a.turn('s', 'done', Date.now() + 16 * 60_000); await tick(Date.now() + 16 * 60_000); assert.equal(w.state.problem, undefined);
+  answers[q.token] = { status:403, reason:'InvalidProviderToken' }; a.turn('s'); await tick(); a.turn('s'); assert.deepEqual([await tick(), Object.keys(w.state.refused)], [[], [TOPIC + ' sandbox']]);
+  delete answers[q.token]; a.turn('s', 'done', Date.now() + 16 * 60_000); await tick(Date.now() + 16 * 60_000); assert.deepEqual(w.state.refused, {});
 });
 
 test('a slow answer never touches a registration made meanwhile', async t => {
@@ -327,12 +328,15 @@ test('over the helper: signed in, one device each, with a nonce, and a tapped al
 test('a test alert says what Apple said, and never that it arrived', async t => {
   const m = mac(t), a = aside(t, m.root), id = m.id('phone'), answers = [{ status:200 }, { status:403, reason:'InvalidProviderToken' }], { got, apns } = await apple(t, () => answers.shift()), w = watcher(m);
   assert.throws(() => askTest(m.file, id), /first/);
-  subscribe(m.file, id, wish(), jobs()); a.session('s'); w.look();
-  askTest(m.file, id); assert.throws(() => askTest(m.file, id), /on its way/);
+  const mine = wish(); subscribe(m.file, id, mine, jobs()); a.session('s'); w.look();
+  askTest(m.file, id); assert.throws(() => askTest(m.file, id), /half a minute/);
   await w.both(apns); await w.both(apns);
   assert.deepEqual([got.length, got[0].body.aps.alert.body, got[0].body.farside.conversation, info(m.file, id).last.status], [1, 'This is a test from your Mac.', undefined, 'accepted']);
-  askTest(m.file, id); await w.both(apns);
-  assert.deepEqual([info(m.file, id).last.status, w.state.problem], ['refused', 'key']);
+  assert.throws(() => askTest(m.file, id), /half a minute/, 'also once it was sent');
+  subscribe(m.file, id, mine, jobs()); assert.throws(() => askTest(m.file, id), /half a minute/, 'and after signing up again');
+  askTest(m.file, id, Date.now() + 31_000); update(m.file, s => { s.devices[0].push.test.at = Date.now(); }); await w.both(apns);
+  writeFileSync(join(m.dir, 'push-state.json'), JSON.stringify({ ...w.state, alive:Date.now() }));
+  assert.deepEqual([info(m.file, id).last.status, info(m.file, id).problem], ['refused', 'key']);
 });
 
 test('the watcher runs only while it is wanted, waits out trouble, and stops for another account', async t => {
@@ -351,6 +355,10 @@ test('the watcher runs only while it is wanted, waits out trouble, and stops for
   assert.equal(got.length, 2);
   await go(1, { account:async () => { throw new Error('SECRET'); } });
   assert.deepEqual([state().problem, JSON.stringify(state()).includes('SECRET')], ['aside', false]);
+  // Aside is back: nothing left to say. While it was away it wasn't asked at every look.
+  await go(1); assert.equal(state().problem, undefined);
+  let asked = 0; await go(5, { account:async () => { asked++; throw new Error(); } }); assert.equal(asked, 1);
+  await go(1);
   // Someone else signed in to Aside.
   a.turn('s'); await go(1, { account:async () => ({ id:1, identity:'someone else' }) });
   assert.deepEqual([got.length, state().problem, state().queue], [2, 'account', []]);
@@ -441,4 +449,53 @@ test('Aside asking for an app, or for your mouse and keyboard, is a plain approv
   assert.ok(!/secretapp/i.test(JSON.stringify(got) + JSON.stringify(w.state)), 'neither to Apple nor in what the watcher keeps');
   a.answer('s'); got.length = 0; await w.both(apns);
   assert.deepEqual(got, [], 'control itself is no alert');
+});
+
+test('the watcher that starts is the installed one, whoever starts it, and it ends only when nobody wants it', async t => {
+  const m = mac(t), id = m.id('phone'), started = [], j = { on:false, start:(program, script) => { started.push([program, script]); j.on = true; return true; }, installed:() => j.on,
+    stop:() => {
+      // Under the lock: a device that turns alerts on now waits, then finds the watcher gone and starts it.
+      assert.throws(() => closeSync(openSync(m.file + '.lock', constants.O_RDWR | constants.O_NONBLOCK | 0x20)), { code:'EAGAIN' });
+      j.on = false;
+    } };
+  subscribe(m.file, id, wish(), j); syncWatcher(m.file, j, true);
+  // These functions run from the source folder here, as they do for Update.command and Notifications.command.
+  assert.deepEqual(started, Array(2).fill([join(m.dir, 'SidecarPush'), join(m.dir, 'watch.mjs')]));
+  assert.equal(wanted(m.file), true);
+  unsubscribe(m.file, id, j);
+  assert.deepEqual([wanted(m.file), j.on], [false, false]);
+  subscribe(m.file, id, wish(), j); assert.deepEqual([j.on, started.length], [true, 3]);
+  // The real program in an installed folder: it finds its files, and a clean end means launchd leaves it stopped.
+  for (const f of ['aside', 'catalog', 'devices', 'push', 'video', 'watch']) copyFileSync(join('Mac', f + '.mjs'), join(m.dir, f + '.mjs'));
+  const go = () => new Promise(done => {
+    const child = spawn(process.execPath, [join(m.dir, 'watch.mjs'), '3'], { env:{ HOME:m.dir }, stdio:['ignore', 'pipe', 'pipe', 'pipe'] });
+    let out = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+    child.stdio[3].on('error', () => {}); child.stdio[3].end(PEM);
+    const late = setTimeout(() => child.kill(), 2500); t.after(() => child.kill());
+    child.on('close', (code, signal) => { clearTimeout(late); done([code ?? signal, out]); });
+  });
+  assert.deepEqual(await go(), ['SIGTERM', ''], 'it goes on while a device wants alerts');
+  assert.equal(JSON.parse(readFileSync(join(m.dir, 'push-state.json'), 'utf8')).problem, 'aside', 'it runs: there is no Aside in this home');
+  unsubscribe(m.file, id, j);
+  assert.deepEqual(await go(), [0, '']);
+});
+
+test('trouble with one build or one device is not the others\' trouble', async t => {
+  const other = 'com.example.other', m = mac(t, ['phone', 'pad'], { [TOPIC]:['sandbox'], [other]:['sandbox'] }), a = aside(t, m.root), w = watcher(m), p = wish(), q = wish({ topic:other }), at = Date.now() - 60_000;
+  const { got, apns } = await apple(t, r => r.token === p.token ? { status:403, reason:'InvalidProviderToken' } : { status:200 });
+  subscribe(m.file, m.id('phone'), p, jobs(), at); subscribe(m.file, m.id('pad'), q, jobs(), at);
+  a.session('s'); w.look(); a.turn('s'); await w.both(apns); a.turn('s'); await w.both(apns);
+  assert.deepEqual(got.map(g => g.token === p.token ? 'phone' : 'pad').sort(), ['pad', 'pad', 'phone'], 'the refused build waits, the other goes on');
+  writeFileSync(join(m.dir, 'push-state.json'), JSON.stringify({ ...w.state, alive:Date.now() }));
+  assert.deepEqual([info(m.file, m.id('phone')).problem, info(m.file, m.id('pad')).problem], ['key', undefined]);
+  // The key is set up for another kind of the first build now: the other's registration goes, nothing is sent for it, and its device can tell.
+  writeFileSync(join(m.dir, 'push.json'), JSON.stringify({ team:'TEAM000001', key:'KEY0000001', topics:{ [TOPIC]:['production'], [other]:['sandbox'] } }));
+  w.state.refused = {}; got.length = 0; a.turn('s'); await w.both(apns);
+  assert.deepEqual([got.map(g => g.token), info(m.file, m.id('phone')).on, info(m.file, m.id('pad')).on], [[q.token], false, true]);
+  // Apple doesn't answer for one device: the other's alert is out long before that is over.
+  const n = mac(t, ['phone', 'pad']), b = aside(t, n.root), x = watcher(n), one = wish(), two = wish(), order = [];
+  subscribe(n.file, n.id('phone'), one, jobs(), at); subscribe(n.file, n.id('pad'), two, jobs(), at);
+  b.session('s'); b.session('r'); x.look(); b.turn('s'); b.turn('r'); x.look();
+  await x.send({ send:async (_, { headers }) => { const slow = headers[':path'].endsWith(one.token); if (slow) await new Promise(r => setTimeout(r, 200)); order.push(slow ? 'slow' : 'quick'); return { status:slow ? 0 : 200 }; } });
+  assert.deepEqual([order, x.state.queue.length], [['quick', 'quick', 'slow'], 2], 'and only one try for the device that has to wait');
 });
