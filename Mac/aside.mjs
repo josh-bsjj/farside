@@ -94,7 +94,7 @@ export function changes(messages, have) {
   while (keep < rows.length && rows[keep] === old[drop + keep]) keep++;
   sent.delete(tag);
   sent.set(tag, rows);
-  if (sent.size > 4) sent.delete(sent.keys().next().value);
+  if (sent.size > 8) sent.delete(sent.keys().next().value);
   return { tag, drop, keep, messages: messages.slice(keep) };
 }
 
@@ -291,7 +291,7 @@ export async function connect(run = cli, expected, base = home, openPage = brows
   }
   // started: when the request reached the Mac. The phone gives up after 50 s, and a retry would send a message twice,
   // so a write that would start after 20 s is refused instead.
-  return async ({ action, id, path, prompt, model, limit, confirm, effort, speed, permission, photos, have }, started = Date.now(), gone = () => false, away = false) => {
+  return async ({ action, id, path, prompt, model, limit, confirm, effort, speed, permission, photos, have }, started = Date.now(), gone = () => false, away = false, device) => {
     const inTime = () => {
       if (Date.now() - started > 20_000) throw new Problem('Aside is slow right now. Nothing was sent; try again.');
     };
@@ -311,8 +311,10 @@ export async function connect(run = cli, expected, base = home, openPage = brows
       const tab = known && (id == null ? { id: path, listed: true } : liveTabs(root, id).find(t => t.id === path));
       if (!tab) throw new Problem('This tab is no longer open on your Mac.');
       if (gone()) return {}; // the viewer closed meanwhile: nobody would watch
-      return { key: start(root, tab, away, () => spawn(executable, ['--host', 'local', '--account', 'u' + account.id, 'mcp',
-        ...tab.profile ? ['--profile=' + tab.profile] : []], { env, stdio: ['pipe', 'pipe', 'ignore'] }), picturing) };
+      const key = start(root, tab, away, () => spawn(executable, ['--host', 'local', '--account', 'u' + account.id, 'mcp',
+        ...tab.profile ? ['--profile=' + tab.profile] : []], { env, stdio: ['pipe', 'pipe', 'ignore'] }), picturing, undefined, device);
+      if (!key) throw new Problem('Another of your devices is watching a tab live. Close it there first.');
+      return { key };
     }
     if (action === 'open') {
       const url = typeof prompt === 'string' && Buffer.byteLength(prompt) <= 8192 &&

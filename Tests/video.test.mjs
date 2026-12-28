@@ -228,11 +228,11 @@ test('no picture stays on the disk when the helper is stopped during a video', {
   assert.deepEqual(left(), []);
 });
 
-test('the paired phone alone gets the video, and closing the viewer ends it', { timeout: 20_000 }, async t => {
+test('the device that watches alone gets the video, and closing the viewer ends it', { timeout: 20_000 }, async t => {
   const { root, call, done } = account(t), launch = aside(root), file = join(root, 'pairing.json'), pem = identity(['127.0.0.1']);
   const { code } = invite(file, ['127.0.0.1'], 'fixture', 'demo');
   const { close, servers } = await serve(pem, [{ host: '127.0.0.1', port: 0 }], file,
-    async ({ path }) => ({ key: start(root, { id: path }, false, launch, undefined, encode) }), 200);
+    async ({ path }, began, gone, away, device) => ({ key: start(root, { id: path }, false, launch, undefined, encode, device) }), 200);
   t.after(close);
   const send = (path, secret, input = {}) => {
     let req;
@@ -251,6 +251,11 @@ test('the paired phone alone gets the video, and closing the viewer ends it', { 
   const { key } = JSON.parse((await send('/chat', access, { action: 'videoStart', path: 'T1' })).body);
   assert.equal((await send('/chat', 'wrong', { action: 'videoNext', path: key })).status, 401);
   assert.equal((await send('/chat', access, { action: 'videoNext', path: 'other' })).status, 422);
+  // Another paired device can't take this view over, read it, or end it.
+  const second = JSON.parse((await send('/pair', invite(file, ['127.0.0.1'], 'fixture', 'demo').code)).body).access;
+  assert.deepEqual(JSON.parse((await send('/chat', second, { action: 'videoStart', path: 'T1' })).body), {});
+  assert.equal((await send('/chat', second, { action: 'videoNext', path: key })).status, 422);
+  assert.equal(filmed(), 'T1');
   const ask = () => send('/chat', access, { action: 'videoNext', path: key });
   let video;
   do video = await ask(); while (!video.body.length);

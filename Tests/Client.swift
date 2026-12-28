@@ -44,6 +44,7 @@ import Foundation
             let invite = try JSONDecoder().decode(API.self, from: Data(line.utf8))
             let bad = API(hosts: invite.hosts, port: invite.port, pin: String(repeating: "0", count: 64), code: invite.code)
             guard (try? await API.pair(String(decoding: JSONEncoder().encode(bad), as: UTF8.self))) == nil else { exit(2) }
+            (ThisDevice.id, ThisDevice.name) = ("3F2504E0-4F89-11D3-9A0C-0305E82C3301", "Zoë’s iPad")
             let api = try await API.pair(line)
             guard (try? await API.pair(line)) == nil else { exit(3) }
             let chats = try await api.sessions()

@@ -160,7 +160,17 @@ Farside never works around Aside's sign-in. It uses only the `aside` CLI and rea
 
 The helper stops again after 12 seconds of no activity. The Mac must be awake: Farside can't reach a sleeping Mac, so keep a laptop plugged in and open if you use it away from home. Keep Aside open there too: while it's closed, you can read chats but not start one.
 
-The Mac files keep the project's first name, Sidecar: `~/Library/Application Support/SidecarChat/`, the login items `local.sidecar.chat.mac`, `local.sidecar.chat.refresh` and `local.sidecar.chat.remote`, and the `SidecarHost` helper are all Farside.
+The Mac files keep the project's first name, Sidecar: `~/Library/Application Support/SidecarChat/`, the login items `local.sidecar.chat.mac`, `local.sidecar.chat.refresh` and `local.sidecar.chat.remote.<device>`, and the `SidecarHost` helper are all Farside.
+
+### More than one device
+
+Pair an iPhone and an iPad (up to 8 devices) with the same Mac: run `Pair.command` and scan a new code with each. All of them show the same Aside sessions, and each has its own access. An iPhone paired with an older helper stays paired: the new helper takes its pairing over in place.
+
+**To remove one device:** run `Devices.command`, find it by its name and the date it was paired, and type its number. It is signed out at its next request, its Connect from Anywhere ends, and the other devices aren't affected. `node Mac/setup.mjs devices <id>` does the same without asking. `Unpair.command` signs out all of them.
+
+- Only one device at a time can watch live video. Another one can start when the first closes it.
+- **Update from Mac** and auto-renew install Farside on the one iPhone chosen in `AutoRenew.command`, whichever device asks.
+- The first change after an update from an older helper keeps its pairing file as `pairing.json.single`, until that device is removed. To go back to the older helper, put it back as `pairing.json` before you run that version's `Update.command`. An older helper knows only that one iPhone.
 
 ### Connect from Anywhere
 
@@ -171,7 +181,7 @@ Use Farside on mobile data or any Wi-Fi, with no VPN, no account and no port ope
 
 The phone still uses your Wi-Fi or Tailscale when the Mac answers there. If not, it finds the Mac through [iroh](https://iroh.computer), an open source peer-to-peer library, and connects to it directly when both networks allow it. If they don't, as on some mobile networks, the encrypted traffic goes through one of iroh's free public relays. Text is quick there, but a relay passes only about 60 KB a second, so pictures take a few seconds. The relays are iroh's to offer: they come with no guarantee and are meant for personal use.
 
-While it is on, a small program (`SidecarTunnel`) keeps running on the Mac. It uses about 20 MB of memory and 5 GB of internet traffic a month. Turn it off with the same switch, from anywhere; turning it on again needs the Mac's network.
+While it is on, a small program (`SidecarTunnel`) keeps running on the Mac, one for each device that has it on. Each uses about 20 MB of memory and 5 GB of internet traffic a month. Turn it off with the same switch, from anywhere; turning it on again needs the Mac's network.
 
 ### Which renewal do you need?
 
@@ -251,27 +261,28 @@ Double-click these in `Mac/`. They are one script that acts on its own file name
 | Command | What it does |
 |---|---|
 | `Install.command` | Installs the helper on the addresses you choose, and shows a pairing code. |
-| `Pair.command` | Shows a new pairing code. Use it for a new phone, or after Disconnect. |
+| `Pair.command` | Shows a new pairing code. Use it to add an iPhone or iPad, or after Disconnect. Devices already paired stay paired. |
+| `Devices.command` | Lists the paired devices and signs one of them out. The others stay paired. |
 | `Repair.command` | Restarts the helper's network listeners, for example after the VPN reconnects. Keeps the pairing. |
 | `Update.command` | Copies new helper files. Keeps the pairing, certificate and login agent. |
 | `AutoRenew.command` | Turns on auto-renew and installs the app now. |
-| `Unpair.command` | Signs out the paired iPhone at once, for example a lost one. |
+| `Unpair.command` | Signs out every paired device at once. |
 | `Uninstall.command` | Removes the helper, its login agent and its Keychain identity. |
 
 To turn off auto-renew: `node Mac/refresh.mjs uninstall`. `Uninstall.command` also turns it off.
 
 ## Security
 
-**What a paired phone can do:** anyone with your unlocked iPhone, or its access token, can read your Aside sessions, watch the web pages open in Aside, and start new sessions, also with **Full access**, which lets Aside act on your Mac without asking. Treat the phone like the Mac. If you lose it, run `Unpair.command`: its access ends at once. Showing a new pairing code doesn't end it; pairing another phone does.
+**What a paired phone can do:** anyone with your unlocked iPhone, or its access token, can read your Aside sessions, watch the web pages open in Aside, and start new sessions, also with **Full access**, which lets Aside act on your Mac without asking. Treat the phone like the Mac. If you lose it, run `Devices.command` and sign it out (or `Unpair.command`, for all devices): its access ends at once. Neither showing a new pairing code nor pairing another device ends it.
 
-- The helper answers on port 47518 on private networks (`10.x`, `172.16–31.x`, `192.168.x`, the Personal Hotspot’s `172.20.10.x`, Tailscale `100.64–127.x`), and launchd advertises it there as `_farside._tcp`. Public addresses are dropped before TLS starts. Cafe, hotel and office Wi-Fi are private networks too: devices there can see and reach the port, and could keep it busy, but every request needs this iPhone’s 256-bit access token (or, for pairing, the code on your screen) over TLS with the pinned certificate. To stay off shared Wi-Fi, choose only Tailscale in `Install.command`.
-- **Connect from Anywhere** is off until you turn it on. The phone and the Mac then make a key each and exchange the public halves over their existing connection. `SidecarTunnel` accepts only the paired phone's key, passes its bytes to the helper on this Mac and nowhere else, and asks the router for nothing. The certificate check and the access token work as on Wi-Fi, inside iroh's own end-to-end encryption. A relay sees both IP addresses, times and sizes; iroh's public directory lists which relay reaches the Mac's key. Someone who learns that key can find the Mac's network addresses, but can't connect. Pairing and turning it on work only on a private network. `Unpair.command`, pairing another phone and the switch end it within seconds.
+- The helper answers on port 47518 on private networks (`10.x`, `172.16–31.x`, `192.168.x`, the Personal Hotspot’s `172.20.10.x`, Tailscale `100.64–127.x`), and launchd advertises it there as `_farside._tcp`. Public addresses are dropped before TLS starts. Cafe, hotel and office Wi-Fi are private networks too: devices there can see and reach the port, and could keep it busy, but every request needs a paired device’s 256-bit access token (or, for pairing, the code on your screen) over TLS with the pinned certificate. To stay off shared Wi-Fi, choose only Tailscale in `Install.command`.
+- **Connect from Anywhere** is off until you turn it on. The phone and the Mac then make a key each and exchange the public halves over their existing connection. Each device has a `SidecarTunnel` of its own, which accepts only that device's key, passes its bytes to the helper on this Mac and nowhere else, and asks the router for nothing. The certificate check and the access token work as on Wi-Fi, inside iroh's own end-to-end encryption. A relay sees both IP addresses, times and sizes; iroh's public directory lists which relay reaches the Mac's key. Someone who learns that key can find the Mac's network addresses, but can't connect. Pairing and turning it on work only on a private network. `Unpair.command`, pairing another phone and the switch end it within seconds.
 - TLS 1.3 with a self-signed certificate. The phone pins its SHA-256 fingerprint. The private key lives in the Mac Keychain.
-- Pairing uses a one-time code that ends after three minutes. The phone then holds an access token in its Keychain, only on this device. The Mac stores only its hash.
-- Every action that changes something carries a one-time nonce. The helper remembers the last 256, so a replayed recent request does nothing.
+- Pairing uses a one-time code that ends after three minutes. The phone then holds an access token in its Keychain, only on this device. The Mac stores only its hash. Up to 8 devices can be paired, each with a token of its own. The app sends the Mac a random ID and the device's name, so `Devices.command` can list it and pairing the same device again replaces its old token; neither gives access.
+- Every action that changes something carries a one-time nonce. The helper remembers each device's last 256, so a replayed recent request does nothing.
 - The phone sends prompts, session and model names, and choices from fixed lists. It can't send shell commands or read files outside a session's own. The helper accepts a fixed list of actions and checks each input.
 - Private (incognito) sessions and tabs never leave the Mac, also when another session was forked from one.
-- Live view shows a page as it looks on the Mac, including anything private on it. The paired phone can watch every normal web tab open in Aside, but no private (incognito) ones and no files or Aside pages. Aside hides the passwords it filled in from pictures. Farside also stops filming a tab during a step that fills in a password or takes a picture, and during every later step of a session that filled one in. It recognizes such a step by its code in Aside's log, so now and then a picture could slip through. It can't see scripts that other tools run through `aside repl` or `aside mcp`: don't watch a tab while one of them signs in there.
+- Live view shows a page as it looks on the Mac, including anything private on it. A paired device can watch every normal web tab open in Aside, but no private (incognito) ones and no files or Aside pages. Aside hides the passwords it filled in from pictures. Farside also stops filming a tab during a step that fills in a password or takes a picture, and during every later step of a session that filled one in. It recognizes such a step by its code in Aside's log, so now and then a picture could slip through. It can't see scripts that other tools run through `aside repl` or `aside mcp`: don't watch a tab while one of them signs in there.
 - For video, the pictures lie briefly in a temporary folder on the Mac. Farside deletes it when the video ends. The phone saves neither pictures nor video.
 - The phone keeps a cache of session titles, previews and your drafts, readable only while it is unlocked. **Disconnect** deletes it. It doesn't delete a pairing file or a remembered Apple ID password for Re-sign on iPhone; deleting Farside removes the pairing file.
 - Photos sent from the phone stay in `~/Library/Application Support/SidecarChat/Photos` on the Mac. They can outlast a deleted or temporary session. Removing those copies prevents Farside from redisplaying them. Phone photos appear only in the original session. Forks cannot load them.
@@ -297,6 +308,7 @@ Farside/
 │   └── API.swift         pinned HTTPS client and data types
 ├── Mac/            helper and setup
 │   ├── bridge.mjs        HTTPS server (launchd socket activation)
+│   ├── devices.mjs       the paired devices: add, remove, one change at a time
 │   ├── aside.mjs         actions, through the aside CLI
 │   ├── catalog.mjs       read-only reads of Aside's SQLite and files
 │   ├── video.mjs         live video: films a tab and sends it to the phone
@@ -319,7 +331,7 @@ Farside/
 - After you change `project.yml`, run `xcodegen generate`.
 - In the iOS Simulator (Debug), the welcome screen has **Preview sample chats**. It uses data that lives only in memory, so you can work on the UI without a Mac connection.
 - Simulator builds leave the Rust library out. To try Connect from Anywhere there, run `cargo build --release --lib --target aarch64-apple-ios-sim` in `Resign/Tunnel/`, then build with `SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG TUNNEL"` and `OTHER_LDFLAGS="Resign/Tunnel/target/aarch64-apple-ios-sim/release/libfarside_tunnel.a -framework Security -framework SystemConfiguration -framework Network -lresolv"`.
-- Bundle ID: `farside.<your team ID>`, or set `FARSIDE_BUNDLE_ID` before `AutoRenew.command`. Helper files: `~/Library/Application Support/SidecarChat/`. Login agents: `local.sidecar.chat.mac` (helper), `local.sidecar.chat.refresh` (auto-renew) and `local.sidecar.chat.remote` (Connect from Anywhere).
+- Bundle ID: `farside.<your team ID>`, or set `FARSIDE_BUNDLE_ID` before `AutoRenew.command`. Helper files: `~/Library/Application Support/SidecarChat/`. Login agents: `local.sidecar.chat.mac` (helper), `local.sidecar.chat.refresh` (auto-renew) and `local.sidecar.chat.remote.<device>` (Connect from Anywhere).
 
 ## Troubleshooting
 

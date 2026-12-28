@@ -268,6 +268,13 @@ enum Discovery {
     }
 }
 
+/// How the Mac tells its paired devices apart. `id` is random and made by the app, so the same device takes its old place
+/// when it pairs again. `name` is what Devices.command lists. Neither gives access: only the token does.
+enum ThisDevice {
+    nonisolated(unsafe) static var id: String?
+    nonisolated(unsafe) static var name = "iPhone"
+}
+
 struct API: Codable, Sendable {
     let hosts: [String]
     let port: Int
@@ -608,6 +615,8 @@ struct API: Codable, Sendable {
         req.httpMethod = "POST"
         req.setValue("Bearer " + code, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(ThisDevice.id, forHTTPHeaderField: "X-Farside-Device")
+        req.setValue(ThisDevice.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "X-Farside-Name")
         req.httpBody = body
         req.timeoutInterval = 45
         return req

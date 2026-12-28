@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, copyFileSync, existsSync, symlinkSync, truncateSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, copyFileSync, existsSync, statSync, symlinkSync, truncateSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {X509Certificate, randomUUID} from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { serve, kind, identity, invite, revoke } from '../Mac/bridge.mjs';
-import { turnOff, turnOn } from '../Mac/remote.mjs';
+import { load, normal, remove } from '../Mac/devices.mjs';
+import { sync, turnOff, turnOn } from '../Mac/remote.mjs';
 import { changes, connect, Problem } from '../Mac/aside.mjs';
 import { running, start, stop } from '../Mac/video.mjs';
 
@@ -239,6 +240,7 @@ test('real Swift client, TLS pin, one-use QR, model, history and actions on loop
   });
   assert.ok(raced, 'Wi-Fi must be probed before the stalled VPN expires');
   assert.equal(pairs, 1, 'only the selected route may consume the pairing code');
+  assert.deepEqual(load(file).devices.map(d => [d.name, d.phone]), [['Zoë’s iPad','3f2504e0-4f89-11d3-9a0c-0305e82c3301']]);
   assert.deepEqual(calls,['sessions','models','history','history','history','new','photoResume','image','resume','steer','queue','stop','tabs','open','archive','delete']);
 });
 
@@ -502,7 +504,7 @@ test('offline upgrade keeps pairing, binary, and agent unchanged', t => {
   for (const path of [dir, pkg, join(home,'Library/LaunchAgents')]) mkdirSync(path, {recursive:true});
   const keep = [join(dir,'pairing.json'),join(dir,'SidecarHost'),agent];
   for (const path of keep) writeFileSync(path,'keep');
-  const files = ['aside.mjs','bridge.mjs','catalog.mjs','refresh.mjs','remote.mjs','video.mjs'], programs = ['SidecarBrowse','SidecarVideo'];
+  const files = ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','refresh.mjs','remote.mjs','video.mjs'], programs = ['SidecarBrowse','SidecarVideo'];
   for (const name of [...files,'setup.mjs']) copyFileSync(join('Mac',name),join(pkg,name));
   for (const name of programs) writeFileSync(join(pkg,name),'fixture',{mode:0o700});
   execFileSync(process.execPath, [join(pkg,'setup.mjs'),'update'], {env:{HOME:home}});
@@ -634,7 +636,7 @@ test('connections that never send a request cannot keep a closing helper alive o
   }));
   const all = await Promise.race([Promise.all(ends), new Promise(r => setTimeout(r, 4000, null).unref())]);
   assert.ok(all, 'a silent connection outlived the helper');
-  assert.equal(all.filter(e => e.up).length, 16, 'one device gets at most 16 of the 24 connections');
+  assert.equal(all.filter(e => e.up).length, 16, 'one address gets at most 16 of the connections');
 });
 
 test('Unpair signs out the paired phone and any open code at once', async t => {
@@ -725,11 +727,11 @@ test('a new pairing code keeps the paired phone signed in, unless the Mac accoun
   t.after(() => rmSync(dir, {recursive:true}));
   const file = join(dir, 'pairing.json'), read = () => JSON.parse(readFileSync(file, 'utf8'));
   invite(file, ['10.0.0.2'], 'pin', 'acct');
-  writeFileSync(file, JSON.stringify({ ...read(), access:'hash', seen:['n1'] }));
+  writeFileSync(file, JSON.stringify({ ...read(), devices:undefined, access:'hash', seen:['n1'] })); // as an older helper wrote it
   invite(file, ['10.0.0.3'], 'pin', 'acct');
-  assert.deepEqual([read().access, read().seen, read().hosts], ['hash', ['n1'], ['10.0.0.3']]);
+  assert.deepEqual([read().devices[0].access, read().devices[0].seen, read().hosts], ['hash', ['n1'], ['10.0.0.3']]);
   invite(file, ['10.0.0.3'], 'pin', 'other');
-  assert.equal(read().access, undefined, 'another account must pair again');
+  assert.deepEqual(read().devices, [], 'another account must pair again');
 });
 
 test('a late write is refused before the CLI, and an unreadable log never falls back to one message', async t => {
@@ -784,10 +786,10 @@ test('Connect from Anywhere: loopback only while on, never for pairing or turnin
   const phone = 'ab'.repeat(32), pem = identity(['127.0.0.1']), started = [];
   // Loopback among the hosts stands in for the Wi-Fi. Without it, loopback is SidecarTunnel.
   const near = on => writeFileSync(file, JSON.stringify({...read(), hosts:on ? ['127.0.0.1'] : []}));
+  const set = (id, remote) => writeFileSync(file, JSON.stringify({...read(), devices:read().devices.map(d => d.id === id ? {...d, remote} : d)}));
   const {code} = invite(file,['127.0.0.1'],'fixture','demo');
   const bridge = await serve(pem,[{host:'127.0.0.1',port:0}],file, async () => ['x'.repeat(5000)], 12000,
-    {on:(f,key) => { started.push(key); writeFileSync(f, JSON.stringify({...read(), remote:{key:'k',id:'i',phone:key}})); return {mac:'i'}; },
-      off:f => { const {remote, ...rest} = read(); writeFileSync(f, JSON.stringify(rest)); }});
+    {on:(f,id,key) => { started.push(key); set(id, {id:'i',phone:key}); return {mac:'i'}; }, off:(f,id) => set(id)});
   t.after(bridge.close);
   const {request} = await import('node:https'), {gunzipSync} = await import('node:zlib');
   const call = (path, secret, input = {action:'sessions'}, headers = {}) => new Promise((resolve,reject) => {
@@ -813,15 +815,15 @@ test('Connect from Anywhere: loopback only while on, never for pairing or turnin
   assert.deepEqual([far.status, far.zip, far.data], [200, true, ['x'.repeat(5000)]]);
   assert.equal((await call('/ready','wrong')).status, 401);
   const next = invite(file,[],'fixture','demo');
-  assert.equal(read().remote.phone, phone, 'a new code keeps the phone paired now connected');
+  assert.equal(read().devices[0].remote.phone, phone, 'a new code keeps the phone paired now connected');
   assert.equal((await call('/pair',next.code)).status, 401, 'pairing needs the private network');
   assert.equal((await call('/ready',next.code)).status, 401);
   assert.match((await remote('cd'.repeat(32))).data.error, /same Wi-Fi/);
   assert.deepEqual(started, [phone]);
   assert.deepEqual((await remote()).data, {mac:null}, 'the answer arrives before the tunnel ends');
-  assert.ok(read().remote);
+  assert.ok(read().devices[0].remote);
   await new Promise(resolve => setTimeout(resolve,1200));
-  assert.equal(read().remote, undefined);
+  assert.equal(read().devices[0].remote, undefined);
 
   near(true);
   await remote(phone);
@@ -830,28 +832,250 @@ test('Connect from Anywhere: loopback only while on, never for pairing or turnin
   await assert.rejects(call('/ready',access), 'Unpair ends it');
   near(true);
   await call('/pair',invite(file,['127.0.0.1'],'fixture','demo').code);
-  assert.equal(read().remote, undefined, 'another phone never gets the old one\'s way in');
+  assert.equal(read().devices[0].remote, undefined, 'another phone never gets the old one\'s way in');
 });
 
-test('turning Connect from Anywhere on makes a key for this Mac, and needs SidecarTunnel', async t => {
+// launchd's side of Connect from Anywhere, in memory: a test must never touch the login agents of the Mac it runs on.
+function fakeJobs(ok = true) {
+  const jobs = new Map(), log = [];
+  return { jobs, log, start:(name, tunnel, config) => { log.push('start ' + name); if (ok) jobs.set(name, config); return ok; },
+    restart:name => log.push('restart ' + name), stop:name => { if (jobs.delete(name)) log.push('stop ' + name); }, all:() => [...jobs.keys()] };
+}
+const LABEL = 'local.sidecar.chat.remote';
+
+test('turning Connect from Anywhere on makes a key for this Mac and this device, and needs SidecarTunnel', async t => {
   const dir = mkdtempSync(join(tmpdir(),'sidecar-keys-')), file = join(dir,'pairing.json');
   t.after(() => rmSync(dir,{recursive:true}));
-  writeFileSync(file,'{"access":"a"}');
-  for (const bad of [undefined,'ab','AB'.repeat(32),['ab'.repeat(32)]]) assert.throws(() => turnOn(file,bad,() => true), Problem);
+  const [one, two] = ['1'.repeat(16), '2'.repeat(16)], phone = 'ab'.repeat(32), other = 'cd'.repeat(32), fake = fakeJobs();
+  writeFileSync(file, JSON.stringify({devices:[{id:one,access:'a',seen:[]},{id:two,access:'b',seen:[]}]}));
+  for (const bad of [undefined,'ab','AB'.repeat(32),['ab'.repeat(32)]]) assert.throws(() => turnOn(file,one,bad,fake), Problem);
   // The real folder may have no SidecarTunnel, so run a copy of the module next to one.
-  for (const name of ['aside.mjs','catalog.mjs','remote.mjs','video.mjs']) copyFileSync(join('Mac',name),join(dir,name));
-  const copy = await import(join(dir,'remote.mjs')), phone = 'ab'.repeat(32);
-  assert.throws(() => copy.turnOn(file,phone,() => true), /without Rust/);
+  for (const name of ['aside.mjs','catalog.mjs','devices.mjs','remote.mjs','video.mjs']) copyFileSync(join('Mac',name),join(dir,name));
+  const copy = await import(join(dir,'remote.mjs')), keys = id => JSON.parse(readFileSync(join(dir,'tunnels',id + '.json'),'utf8'));
+  assert.throws(() => copy.turnOn(file,one,phone,fake), /without Rust/);
   writeFileSync(join(dir,'SidecarTunnel'),'');
-  const {mac} = copy.turnOn(file,phone,() => true), {remote, access} = JSON.parse(readFileSync(file,'utf8'));
-  assert.equal(access,'a');
-  assert.deepEqual([remote.id,remote.phone],[mac,phone]);
-  assert.match(remote.key,/^[0-9a-f]{64}$/);
-  assert.notEqual(copy.turnOn(file,phone,() => true).mac, mac, 'a new key each time');
-  let ended = 0; // never the real launchd job: auto-renew runs these tests on the Mac that uses it
-  assert.throws(() => copy.turnOn(file,phone,() => false,() => ended++), /didn’t start/);
-  assert.equal(ended,1);
-  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')),{access:'a'});
+  const {mac} = copy.turnOn(file,one,phone,fake), text = readFileSync(file,'utf8');
+  assert.deepEqual(load(file).devices, [{id:one,access:'a',seen:[],remote:{id:mac,phone}},{id:two,access:'b',seen:[]}]);
+  assert.match(keys(one).remote.key,/^[0-9a-f]{64}$/);
+  assert.deepEqual([keys(one).access, keys(one).remote.phone], ['on', phone], 'what SidecarTunnel reads');
+  assert.ok(!text.includes(keys(one).remote.key), 'the secret key is only in the tunnel\'s own file');
+  assert.equal(statSync(join(dir,'tunnels',one + '.json')).mode & 0o777, 0o600);
+  // A second device gets its own key and its own tunnel. The first one's stay as they are.
+  const before = keys(one), second = copy.turnOn(file,two,other,fake).mac;
+  assert.notEqual(second, mac);
+  assert.deepEqual([keys(one), keys(two).remote.phone, [...fake.jobs.keys()]], [before, other, [`${LABEL}.${one}`, `${LABEL}.${two}`]]);
+  assert.notEqual(copy.turnOn(file,two,other,fake).mac, second, 'a new key each time');
+  copy.turnOff(file,two,fake);
+  assert.deepEqual([load(file).devices.map(d => !!d.remote), [...fake.jobs.keys()], existsSync(join(dir,'tunnels',two + '.json')), keys(one)],
+    [[true, false], [`${LABEL}.${one}`], false, before], 'turning one off leaves the other');
+  assert.throws(() => copy.turnOn(file,two,phone,fakeJobs(false)), /didn’t start/);
+  assert.equal(load(file).devices[1].remote, undefined);
+  assert.throws(() => copy.turnOn(file,'9'.repeat(16),phone,fake), /no longer paired/);
+  assert.ok(!existsSync(join(dir,'tunnels','9'.repeat(16) + '.json')));
+});
+
+test('an older helper\'s pairing becomes the first device in place: same token, nonces, addresses and way in', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-migrate-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']), {createHash} = await import('node:crypto');
+  const token = 'old-token', used = randomUUID(), hash = createHash('sha256').update(token).digest('hex'), key = 'ef'.repeat(32), phone = 'ab'.repeat(32);
+  const old = {hosts:['127.0.0.1'],pin:'fixture',account:'demo',code:null,until:0,access:hash,seen:[used],remote:{key,id:'12'.repeat(32),phone}};
+  writeFileSync(file, JSON.stringify(old));
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async ({action}) => action, 5000);
+  t.after(server.close);
+  const call = caller(server, pem);
+  assert.equal((await call('/chat',token)).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')), old, 'reading changes nothing on disk');
+  assert.equal((await call('/chat',token,{action:'stop',nonce:used})).status, 409, 'a message sent before the update can\'t be sent again');
+  const id = normal(old).devices[0].id;
+  assert.equal(normal(old).devices[0].id, id);
+  const install = randomUUID();
+  assert.equal((await call('/chat',token,{action:'stop',nonce:randomUUID()},{'X-Farside-Device':install,'X-Farside-Name':'My%20iPhone'})).status, 200);
+  const now = load(file), [device] = now.devices;
+  assert.deepEqual([now.devices.length, device.id, device.access, device.seen[0], device.phone, device.name, now.pin, now.access, now.seen, now.remote],
+    [1, id, hash, used, install, 'My iPhone', 'fixture', undefined, undefined, undefined]);
+  assert.deepEqual(JSON.parse(readFileSync(file + '.single','utf8')), old, 'kept once, to go back to the older helper');
+  assert.equal(statSync(file + '.single').mode & 0o777, 0o600);
+  // Its one tunnel moves to the device, with the same key, so the iPhone still finds this Mac.
+  const fake = fakeJobs();
+  fake.jobs.set(LABEL, file);
+  writeFileSync(join(dir,'SidecarTunnel'),'');
+  sync(file, true, fake);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'tunnels',id + '.json'),'utf8')), {access:'on',remote:{key,phone}});
+  assert.deepEqual([[...fake.jobs.keys()], load(file).devices[0].remote], [[`${LABEL}.${id}`], {id:'12'.repeat(32),phone}]);
+  sync(file, true, fake);
+  assert.equal(fake.log.at(-1), `restart ${LABEL}.${id}`, 'again: nothing left to move');
+  assert.equal((await call('/chat',token)).status, 200);
+  remove(file, id); sync(file, false, fake);
+  assert.deepEqual([[...fake.jobs.keys()], existsSync(join(dir,'tunnels',id + '.json')), existsSync(file + '.single')], [[], false, false], 'nothing of a removed device is left');
+});
+
+// One request to a helper on loopback.
+function caller(server, pem) {
+  return (path, secret, input = {action:'sessions'}, headers = {}) => new Promise((resolve,reject) => {
+    import('node:https').then(({request}) => {
+      const req = request({host:'127.0.0.1',port:server.servers[0].address().port,method:'POST',path,ca:pem,agent:false,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+secret,...headers}}, async res => {
+          const body = Buffer.concat(await res.toArray()).toString();
+          resolve({status:res.statusCode, data:body ? JSON.parse(body) : undefined});
+        });
+      req.on('error',reject);
+      req.end(JSON.stringify(input));
+    });
+  });
+}
+
+test('several devices stay paired, each with its own token, nonces and removal', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-devices-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']), owners = [];
+  let hold;
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async ({action}, started, gone, away, device) => {
+    owners.push(device);
+    if (action === 'history') await new Promise(r => { hold = r; });
+    return action;
+  }, 5000);
+  t.after(server.close);
+  const call = caller(server, pem), code = () => invite(file,['127.0.0.1'],'fixture','demo').code;
+  const pair = async (name, id, secret = code()) => (await call('/pair',secret,{},{'X-Farside-Name':encodeURIComponent(name),...id && {'X-Farside-Device':id}}));
+  const [ids, status] = [[randomUUID(),randomUUID()], async token => (await call('/chat',token)).status];
+  const phone = (await pair('iPhone',ids[0])).data.access, pad = (await pair('iPad\u001b[31m\n Pro',ids[1])).data.access;
+  assert.deepEqual([await status(phone), await status(pad)], [200, 200], 'pairing the second keeps the first');
+  assert.notEqual(phone, pad);
+  assert.deepEqual(load(file).devices.map(d => d.name), ['iPhone','iPad[31m Pro'], 'a name can\'t carry Terminal codes');
+  assert.ok(!readFileSync(file,'utf8').includes(phone) && !readFileSync(file,'utf8').includes(pad), 'only hashes are saved');
+  assert.equal(new Set(owners).size, 2);
+
+  // One code, one device, also when two scan it at once.
+  const shared = code(), both = await Promise.all([pair('A',randomUUID(),shared), pair('B',randomUUID(),shared)]);
+  assert.deepEqual(both.map(r => r.status).sort(), [200, 401]);
+  assert.equal(load(file).devices.length, 3);
+  assert.ok(remove(file, load(file).devices[2].id));
+
+  // Replay protection is per device: the same nonce once from each.
+  const nonce = randomUUID(), stopWith = token => call('/chat',token,{action:'stop',nonce}).then(r => r.status);
+  assert.deepEqual([await stopWith(phone), await stopWith(phone), await stopWith(pad), await stopWith(pad)], [200, 409, 200, 409]);
+  // 300 from one device push out nothing of the other.
+  const many = load(file).devices[1].id;
+  for (let i = 0; i < 300; i++) assert.equal((await call('/chat',pad,{action:'stop',nonce:randomUUID()})).status, 200);
+  assert.deepEqual([load(file).devices.find(d => d.id === many).seen.length, await stopWith(phone)], [256, 409]);
+
+  // Removing one: at once, also for what it already asked, and only that one.
+  const waiting = call('/chat',pad,{action:'history'});
+  while (!hold) await new Promise(r => setTimeout(r,5));
+  assert.equal(remove(file, many).name, 'iPad[31m Pro');
+  hold();
+  assert.equal((await waiting).status, 401, 'no answer for a device removed meanwhile');
+  assert.deepEqual([await status(pad), (await call('/ready',pad)).status, await status(phone)], [401, 401, 200]);
+  assert.equal(remove(file, many), undefined);
+
+  // The same phone again: a new token in its old place, not a second entry.
+  const again = (await pair('iPhone',ids[0])).data.access;
+  assert.deepEqual([await status(phone), await status(again), load(file).devices.length, load(file).devices[0].seen], [401, 200, 1, []]);
+
+  for (let i = 0; i < 7; i++) assert.equal((await pair('Extra')).status, 200);
+  const full = await pair('One more');
+  assert.deepEqual([full.status, load(file).devices.length], [422, 8]);
+  assert.match(full.data.error, /Devices\.command/);
+  const last = code();
+  assert.equal(revoke(file), true);
+  assert.deepEqual([load(file).devices, await status(again), (await pair('X',undefined,last)).status], [[], 401, 401], 'Unpair signs out all, and ends the code');
+});
+
+test('one busy device leaves room for the other', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-room-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']);
+  let release;
+  const held = new Promise(r => { release = r; });
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async ({action}) => { if (action === 'history') await held; return action; }, 5000);
+  t.after(server.close);
+  const call = caller(server, pem), pair = async () => (await call('/pair',invite(file,['127.0.0.1'],'fixture','demo').code)).data.access;
+  const a = await pair(), b = await pair(), busy = Array.from({length:8}, () => call('/chat',a,{action:'history'}));
+  await new Promise(r => setTimeout(r,300));
+  assert.deepEqual([(await call('/chat',a)).status, (await call('/chat',b)).status], [429, 200]);
+  release();
+  assert.deepEqual((await Promise.all(busy)).map(r => r.status), Array(8).fill(200));
+  assert.equal((await call('/chat',a)).status, 200);
+});
+
+test('from outside, only a device that turned Connect from Anywhere on gets in, and each turns off only its own', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-away-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']), turned = [];
+  const change = (id, remote) => { const s = load(file); s.devices.find(d => d.id === id).remote = remote; writeFileSync(file, JSON.stringify(s)); };
+  const near = on => writeFileSync(file, JSON.stringify({...load(file), hosts:on ? ['127.0.0.1'] : []}));
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async () => 'ok', 5000,
+    {on:(f,id,key) => { turned.push(['on',id]); change(id,{id:'m',phone:key}); return {mac:'m'}; }, off:(f,id) => { turned.push(['off',id]); change(id); }});
+  t.after(server.close);
+  const call = caller(server, pem), pair = async id => (await call('/pair',invite(file,['127.0.0.1'],'fixture','demo').code,{},{'X-Farside-Device':id})).data.access;
+  const [ida, idb] = [randomUUID(), randomUUID()], a = await pair(ida), b = await pair(idb), [da, db] = load(file).devices.map(d => d.id);
+  const remote = (token, path) => call('/chat',token,{action:'remote',path,nonce:randomUUID()}), ready = async token => (await call('/ready',token)).status;
+  await remote(a,'ab'.repeat(32));
+  near(false);
+  assert.deepEqual([await ready(a), await ready(b), (await call('/chat',b)).status], [204, 401, 401], 'the other device\'s token doesn\'t work through the tunnel');
+  near(true);
+  await remote(b,'cd'.repeat(32));
+  await remote(b);
+  assert.deepEqual([turned, !!load(file).devices[0].remote, !!load(file).devices[1].remote], [[['on',da],['on',db],['off',db]], true, false]);
+  near(false);
+  assert.deepEqual([await ready(a), await ready(b)], [204, 401]);
+  remove(file, da);
+  await assert.rejects(ready(a), 'the last way in is closed');
+  near(true);
+  // Pairing the same device again ends its old way in.
+  await remote(b,'cd'.repeat(32)); turned.length = 0;
+  await pair(idb);
+  assert.deepEqual([turned, load(file).devices.some(d => d.remote)], [[['off',db]], false]);
+});
+
+test('changes from several processes at once lose nothing, and never bring a removed device back', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-lock-')), file = join(dir,'pairing.json');
+  t.after(() => rmSync(dir,{recursive:true}));
+  const [keep, gone] = ['1'.repeat(16), '2'.repeat(16)];
+  writeFileSync(file, JSON.stringify({devices:[{id:keep,access:'a',seen:[]},{id:gone,access:'b',seen:[]}]}));
+  // One that dies in the middle of a change leaves nothing locked, and the file as it was.
+  const dies = `import {update} from './Mac/devices.mjs'; update(process.argv[1], s => { s.devices = []; process.kill(process.pid, 'SIGKILL'); });`;
+  await new Promise(done => execFile(process.execPath, ['--input-type=module','-e',dies,file], done));
+  assert.equal(load(file).devices.length, 2);
+  const work = `import {update} from './Mac/devices.mjs'; const [file, me] = process.argv.slice(1);
+    for (let i = 0; i < 40; i++) update(file, s => { for (const d of s.devices) d.seen.push(me + i); });`;
+  const run = me => new Promise((done, fail) => execFile(process.execPath, ['--input-type=module','-e',work,file,me], error => error ? fail(error) : done()));
+  const all = ['a','b','c','d'].map(run);
+  while (!load(file).devices[1].seen.length) await new Promise(r => setTimeout(r,2));
+  assert.ok(remove(file, gone));
+  await Promise.all(all);
+  const {devices} = load(file);
+  assert.deepEqual(devices.map(d => [d.id, new Set(d.seen).size]), [[keep, 160]]);
+  assert.equal(statSync(file + '.lock').mode & 0o777, 0o600);
+});
+
+test('Update, Devices and Unpair keep, remove one, and remove all', t => {
+  const home = mkdtempSync(join(tmpdir(), 'sidecar-commands-'));
+  t.after(() => rmSync(home, {recursive:true}));
+  const pkg = join(home,'package'), dir = join(home,'Library/Application Support/SidecarChat'), file = join(dir,'pairing.json');
+  for (const path of [dir, pkg, join(home,'Library/LaunchAgents')]) mkdirSync(path, {recursive:true});
+  for (const path of [join(dir,'SidecarHost'),join(home,'Library/LaunchAgents/local.sidecar.chat.mac.plist')]) writeFileSync(path,'keep');
+  for (const name of ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','refresh.mjs','remote.mjs','video.mjs','setup.mjs']) copyFileSync(join('Mac',name),join(pkg,name));
+  for (const name of ['SidecarBrowse','SidecarVideo']) writeFileSync(join(pkg,name),'fixture',{mode:0o700});
+  const run = (...args) => execFileSync(process.execPath, [join(pkg,'setup.mjs'),...args], {env:{HOME:home}, encoding:'utf8', input:''});
+  const old = {hosts:['10.0.0.2'],pin:'p',account:'a',code:null,until:0,access:'hash',seen:['n']};
+  writeFileSync(file, JSON.stringify(old));
+  run('update');
+  assert.deepEqual(JSON.parse(readFileSync(file,'utf8')), old, 'a helper still running with the old files goes on reading it');
+  const [first] = load(file).devices;
+  const more = {...load(file), devices:[first,{id:'2'.repeat(16),name:'iPad',added:'2026-09-01T00:00:00Z',access:'h2',seen:[]},{id:'3'.repeat(16),name:'iPhone',access:'h3',seen:[]}]};
+  writeFileSync(file, JSON.stringify(more));
+  run('update');
+  assert.deepEqual(load(file), more, 'nothing to migrate twice');
+  const shown = run('devices');
+  assert.ok(shown.includes('iPad') && shown.includes('Nothing changed.') && !/hash|h2/.test(shown), 'names, never hashes');
+  assert.throws(() => run('devices','nope'));
+  assert.match(run('devices','2'.repeat(16)), /Signed out iPad\. The other devices stay paired/);
+  assert.deepEqual(load(file).devices.map(d => d.access), ['hash','h3']);
+  assert.match(run('unpair'), /all 2 paired devices/);
+  assert.deepEqual(load(file).devices, []);
+  assert.match(run('unpair'), /No device was paired/);
 });
 
 test('a fork starts a new session with the last messages up to a reply, and the phone shows only what you wrote', async t => {
