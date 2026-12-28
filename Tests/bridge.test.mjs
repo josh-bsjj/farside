@@ -934,6 +934,9 @@ test('the kept older file loses its key when that way in ends, and goes with its
   sync(file, false, fake);
   assert.deepEqual(kept(), old);
   const {id} = load(file).devices[0], {remote, ...rest} = old;
+  update(file, s => { s.devices.push({id:'2'.repeat(16),access:'other',seen:[],remote:{id:'j',phone:'p'}}); });
+  turnOff(file, '2'.repeat(16), fake);
+  assert.deepEqual(kept(), old, 'another device is not what it is about');
   turnOff(file, id, fake);
   assert.deepEqual(kept(), rest, 'still the way back, without the key');
   assert.equal(statSync(file + '.single').mode & 0o777, 0o600);

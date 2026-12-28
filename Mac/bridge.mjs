@@ -50,7 +50,7 @@ export function invite(file, hosts, pin, account, port = 47518) {
   // A new code signs nobody out: /pair adds a device to the ones here. Another Mac account drops them all, so they
   // never see the new account's chats.
   update(file, state => {
-    if (state.account !== account) { state.devices = []; trimOlder(file, true); }
+    if (state.account !== account) { state.devices = []; trimOlder(file); }
     Object.assign(state, { hosts, pin, account, code:digest(code), until:Date.now() + 180000 });
   });
   return { hosts, port, pin, code };

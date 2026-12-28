@@ -62,13 +62,15 @@ struct Interface: Equatable, Sendable {
         return nil // behind a router, or a VPN that covers it: only the connection itself tells
     }
 
-    /// Which networks this device is on, to notice another one. IPv4 addresses, and only the names of the rest: iOS changes its
-    /// IPv6 addresses now and then on the same network.
+    /// Which networks this device is on, to notice another one. Of IPv6 only the network's half: iOS changes the other half now
+    /// and then on the same network.
     static func networks(_ all: [Interface]) -> String {
         Set(all.compactMap { i in
             let ip = i.address.lowercased()
             if ip.hasPrefix("fe80") || ip.hasPrefix("127.") || ip == "::1" { return nil }
-            return ip.contains(":") ? i.name : "\(i.name) \(ip)"
+            var six = in6_addr()
+            guard inet_pton(AF_INET6, ip, &six) == 1 else { return "\(i.name) \(ip)" }
+            return i.name + withUnsafeBytes(of: six) { $0.prefix(8).map { String(format: " %02x", $0) }.joined() }
         }).sorted().joined(separator: ",")
     }
 
