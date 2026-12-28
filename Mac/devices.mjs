@@ -80,12 +80,13 @@ export function add(state, access, name, phone) {
 }
 
 /// The kept older file without its key for Connect from anywhere, which has ended or has another one now. The rest of it still
-/// takes you back to the older helper. `all`: the whole file, when it belongs to another account.
-export function trimOlder(file, all = false) {
-  if (all) return rmSync(older(file), { force:true });
+/// takes you back to the older helper. Only for the device that file is about. Without `device`: the whole file, when it belongs
+/// to another account.
+export function trimOlder(file, device) {
+  if (!device) return rmSync(older(file), { force:true });
   let state;
   try { state = JSON.parse(readFileSync(older(file), 'utf8')); } catch { return; } // none
-  if (!state.remote) return;
+  if (!state.remote || load(file).devices.find(d => d.id === device)?.access !== state.access) return;
   delete state.remote;
   save(older(file), state);
 }
