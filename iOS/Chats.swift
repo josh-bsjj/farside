@@ -12,8 +12,11 @@ struct Chats: View {
     let macs: Macs
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var width
     @State private var store: ChatsStore
     @State private var searchText = ""
+    @State private var listing = Listing()
+    @State private var columns = NavigationSplitViewVisibility.all
     @State private var showDisconnectConfirmation = false
     @State private var showMacs = false
 
@@ -32,29 +35,23 @@ struct Chats: View {
     }
 
     var body: some View {
-        NavigationStack(path: $store.path) {
-            SessionListView(
-                store: store,
-                searchText: $searchText,
-                onNewChat: {
-                    store.openNewChat()
-                },
-                onRequestDisconnect: {
-                    showDisconnectConfirmation = true
-                },
-                onMacs: { showMacs = true },
-                switcher: MacSwitcher(macs: macs, mac: mac) { showMacs = true }
-            )
-            .navigationDestination(for: ChatRoute.self) { route in
-                switch route {
-                case .chat(let chatID):
-                    ChatDetailView(store: store, chatID: chatID)
-                case .newChat(let draftID):
-                    NewChatView(store: store, draftID: draftID)
-                case .archived:
-                    ArchivedSessionsView(store: store)
+        // Regular width is an iPad, or a wide enough window on one: the iPhone app is portrait only. The list and the open
+        // conversation are side by side there. What is open is in the store, so it stays when a window changes width.
+        Group {
+            if width == .regular {
+                NavigationSplitView(columnVisibility: $columns) {
+                    list.navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
+                } detail: {
+                    NavigationStack(path: $store.path) { NothingOpen(store: store).navigationDestination(for: ChatRoute.self, destination: screen) }
                 }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $store.path) { list.navigationDestination(for: ChatRoute.self, destination: screen) }
             }
+        }
+        .onChange(of: width, initial: true) {
+            store.sideBySide = width == .regular
+            columns = .all // a window that was narrow comes back with its list
         }
         .tint(Color.ink)
         .confirmationDialog(
@@ -100,10 +97,68 @@ struct Chats: View {
         }
     }
 
+    private var list: some View {
+        SessionListView(
+            store: store,
+            searchText: $searchText,
+            listing: $listing,
+            onNewChat: {
+                store.openNewChat()
+            },
+            onRequestDisconnect: {
+                showDisconnectConfirmation = true
+            },
+            onMacs: { showMacs = true },
+            switcher: MacSwitcher(macs: macs, mac: mac) { showMacs = true }
+        )
+    }
+
+    // An identity for each: next to the list, one conversation takes another's place, and must not keep its scroll
+    // position or its live pictures.
+    @ViewBuilder private func screen(_ route: ChatRoute) -> some View {
+        switch route {
+        case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route)
+        case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route)
+        case .archived: ArchivedSessionsView(store: store)
+        }
+    }
+
     private var listPollingKey: String {
         // hasActiveRun too: a run that starts mid-sleep switches to the fast cadence at once.
         "\(scenePhase == .active)-\(store.shouldPollSessionsList)-\(store.hasActiveRun)"
     }
+}
+
+// Next to the list, before you open a session.
+private struct NothingOpen: View {
+    let store: ChatsStore
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
+                .font(.largeTitle.weight(.medium)).tracking(-1.4)
+            Text("Choose a session, or start a new one.").font(.subheadline).foregroundStyle(.secondary)
+            Button { store.openNewChat() } label: {
+                Label("New session", systemImage: "square.and.pencil").font(.body.weight(.semibold))
+                    .foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 48).contentShape(Capsule())
+                    .glass(Capsule(), tint: .signal, interactive: true, fill: .signal)
+            }.buttonStyle(.plain).padding(.top, 8)
+        }
+        .multilineTextAlignment(.center).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Color.paper.overlay(alignment: .bottom) { ComposerGlow().frame(height: 260) }.ignoresSafeArea() }
+    }
+}
+
+// The list's filter and order. Kept above it, so they stay when a window changes width.
+private struct Listing: Equatable {
+    var filter = "All", order = "Recent"
+    var project: String?
+}
+
+extension View {
+    // Lines stay readable in a wide window. Wider than any iPhone, so nothing changes there.
+    func readableWidth(_ width: CGFloat = 760) -> some View { frame(maxWidth: width).frame(maxWidth: .infinity) }
 }
 
 // MARK: - Navigation & Domain Helpers
@@ -439,6 +494,14 @@ private final class ChatsStore {
     let api: API
 
     var path: [ChatRoute] = []
+    /// The list is on screen next to the conversation (iPad).
+    var sideBySide = false
+
+    /// From the list: next to it, a session takes the place of what was open. On an iPhone it opens on top of the list.
+    func open(_ route: ChatRoute) {
+        guard path.last != route else { return }
+        if sideBySide { path = [route] } else { path.append(route) }
+    }
 
     // Sessions list state
     var sessions: [Chat] = []
@@ -554,7 +617,7 @@ private final class ChatsStore {
     // The list keeps itself current whenever it is on screen: fast while a run works, slowly otherwise, so sessions
     // and routine runs started on the Mac appear without a pull.
     var shouldPollSessionsList: Bool {
-        activeDetailChatID == nil
+        activeDetailChatID == nil || sideBySide
     }
 
     func chat(for id: String) -> Chat? {
@@ -572,6 +635,7 @@ private final class ChatsStore {
         try await api.remove(id, permanently: delete)
         sessions.removeAll { $0.id == id }
         archivedSessions.removeAll { $0.id == id }
+        path.removeAll { $0 == .chat(id) } // removed from the list while it is open next to it
         pendingTurnByChat[id] = nil
         composerTextByChat[id] = nil
         photosByChat[id] = nil
@@ -792,11 +856,11 @@ private final class ChatsStore {
     func openNewChat() {
         let draft = NewChatDraft(id: UUID())
         drafts.append(draft)
-        path.append(.newChat(draft.id))
+        open(.newChat(draft.id))
     }
 
     /// A new session that starts with another one's messages as background. That one stays as it is.
-    func openFork(of id: String, title: String, after: String? = nil, picksModel: Bool = false) {
+    func openFork(of id: String, title: String, after: String? = nil, picksModel: Bool = false, fromList: Bool = false) {
         var draft = NewChatDraft(id: UUID(), fork: .init(id: id, title: title, after: after), picksModel: picksModel)
         // The same model, but always Guard: you give each session Full access yourself.
         if let chat = chat(for: id) {
@@ -807,7 +871,7 @@ private final class ChatsStore {
             (draft.effort, draft.speed) = (chat.effort, chat.speed)
         }
         drafts.append(draft)
-        path.append(.newChat(draft.id))
+        if fromList { open(.newChat(draft.id)) } else { path.append(.newChat(draft.id)) }
     }
 
     func draftIndex(for id: UUID) -> Int? {
@@ -815,7 +879,8 @@ private final class ChatsStore {
     }
 
     func cleanupUnusedDraft(_ id: UUID) {
-        guard let index = draftIndex(for: id) else { return }
+        // Still open: its screen was only made again, because the window changed width.
+        guard !path.contains(.newChat(id)), let index = draftIndex(for: id) else { return }
         let draft = drafts[index]
         if case .composing = draft.phase, draft.photos.isEmpty,
            draft.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1083,14 +1148,12 @@ private final class ChatsStore {
 private struct SessionListView: View {
     @Bindable var store: ChatsStore
     @Binding var searchText: String
+    @Binding var listing: Listing
     let onNewChat: () -> Void
     let onRequestDisconnect: () -> Void
     let onMacs: () -> Void
     let switcher: MacSwitcher
 
-    @State private var filter = "All"
-    @State private var project: String?
-    @State private var order = "Recent"
     @State private var removing: Chat?
     @State private var permanent = false
     @State private var pendingRemoval = Set<String>()
@@ -1103,6 +1166,10 @@ private struct SessionListView: View {
     @State private var showMemory = false
     @State private var pastArt = false
     @State private var pulling = false
+
+    private var filter: String { get { listing.filter } nonmutating set { listing.filter = newValue } }
+    private var project: String? { get { listing.project } nonmutating set { listing.project = newValue } }
+    private var order: String { listing.order }
 
     @FocusState private var searchFocused: Bool
     private var artHeight: CGFloat { size.isAccessibilitySize ? 330 : 286 }
@@ -1184,7 +1251,7 @@ private struct SessionListView: View {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshSessions(userInitiated: true) } }
                     Button("Routines", systemImage: "clock.arrow.circlepath") { showRoutines = true }
                     Button("Watch a Tab", systemImage: "play.rectangle") { showTabs = true }
-                    Button("Archived", systemImage: "archivebox") { store.path.append(.archived) }
+                    Button("Archived", systemImage: "archivebox") { store.open(.archived) }
                     Button("Search Memory", systemImage: "brain") { showMemory = true }
                     Button("Farside App", systemImage: "arrow.down.app") { showApp = true }
                     Button("Macs", systemImage: "macbook.and.iphone", action: onMacs)
@@ -1192,7 +1259,7 @@ private struct SessionListView: View {
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("New session", systemImage: "square.and.pencil", action: onNewChat)
+                Button("New session", systemImage: "square.and.pencil", action: onNewChat).keyboardShortcut("n")
             }
         }
         .task(id: searchText) {
@@ -1217,7 +1284,7 @@ private struct SessionListView: View {
             }
         }
         .sheet(isPresented: $showRoutines) {
-            Routines(api: store.api) { id in store.routineRuns.insert(id); store.path.append(.chat(id)) }
+            Routines(api: store.api) { id in store.routineRuns.insert(id); store.open(.chat(id)) }
         }
         .sheet(isPresented: $showTabs) { MacTabs(api: store.api) }
         .sheet(isPresented: $showApp) { AppUpdates(api: store.api) }
@@ -1290,12 +1357,12 @@ private struct SessionListView: View {
                 Menu {
                     let projects = Set(store.sessions.compactMap(\.project)).sorted()
                     if !projects.isEmpty || project != nil {
-                        Picker("Project", selection: $project) {
+                        Picker("Project", selection: $listing.project) {
                             Text("All projects").tag(nil as String?)
                             ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
                         }.pickerStyle(.menu)
                     }
-                    Picker("Order", selection: $order) {
+                    Picker("Order", selection: $listing.order) {
                         ForEach(["Recent", "Oldest", "Title"], id: \.self) { Text($0) }
                     }
                 } label: {
@@ -1340,7 +1407,7 @@ private struct SessionListView: View {
         let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let drafts = store.visibleDraftsInList.filter { term.isEmpty || $0.listTitle.localizedCaseInsensitiveContains(term) }
         ForEach(drafts) { draft in
-            Button { store.path.append(.newChat(draft.id)) } label: {
+            Button { store.open(.newChat(draft.id)) } label: {
                 HStack {
                     if draft.isSending { ProgressView().controlSize(.small) } else { Image(systemName: "pencil") }
                     Text(draft.listTitle).lineLimit(1)
@@ -1408,14 +1475,21 @@ private struct SessionListView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Button {
-                store.path.append(.chat(chat.id))
+                store.open(.chat(chat.id))
             } label: {
                 SessionRow(chat: chat, status: store.effectiveStatus(for: chat), unread: store.isUnread(chat))
             }.buttonStyle(.plain)
+            .background {
+                // Next to the list: which one is open.
+                if store.sideBySide, store.path.first == .chat(chat.id) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.activity.opacity(0.13)).padding(.horizontal, -8)
+                }
+            }
+            .accessibilityAddTraits(store.sideBySide && store.path.first == .chat(chat.id) ? .isSelected : [])
             .contextMenu {
                 Button("Copy title", systemImage: "doc.on.doc") { UIPasteboard.copyLocally(chat.title) }
                 Button("Copy session ID", systemImage: "number") { UIPasteboard.copyLocally(chat.id) }
-                Button("Fork", systemImage: "arrow.triangle.branch") { store.openFork(of: chat.id, title: chat.title) }
+                Button("Fork", systemImage: "arrow.triangle.branch") { store.openFork(of: chat.id, title: chat.title, fromList: true) }
                 Button("Archive", systemImage: "archivebox") { permanent = false; removing = chat }.disabled(busy)
                 Button("Delete", systemImage: "trash", role: .destructive) { permanent = true; removing = chat }.disabled(busy)
             } preview: {
@@ -1625,20 +1699,22 @@ private struct NewChatView: View {
                     // Pulling down stretches the art to the top edge instead of opening a band above it.
                     Horizon(height: 248).scaleEffect((248 + pull) / 248, anchor: .bottom)
                         .padding(.horizontal, -18).padding(.top, -130).padding(.bottom, -16)
-                    if let fork = draft?.fork {
-                        Label("Fork of \(Text(fork.title).fontWeight(.semibold))", systemImage: "arrow.triangle.branch")
-                            .font(.title3).lineLimit(3)
-                        Text("Aside starts a new session that knows the last messages \(fork.after == nil ? "of this one" : "up to that reply"), but not its files or open tabs. The original stays as it is.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
-                            .font(.largeTitle.weight(.medium)).tracking(-1.4)
-                        Text("This conversation also appears in Aside on \(macName ?? "your Mac").")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if let draft, case .failed(let message) = draft.phase {
-                        Text(message).font(.subheadline).foregroundStyle(.red)
-                    }
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let fork = draft?.fork {
+                            Label("Fork of \(Text(fork.title).fontWeight(.semibold))", systemImage: "arrow.triangle.branch")
+                                .font(.title3).lineLimit(3)
+                            Text("Aside starts a new session that knows the last messages \(fork.after == nil ? "of this one" : "up to that reply"), but not its files or open tabs. The original stays as it is.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
+                                .font(.largeTitle.weight(.medium)).tracking(-1.4)
+                            Text("This conversation also appears in Aside on \(macName ?? "your Mac").")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        if let draft, case .failed(let message) = draft.phase {
+                            Text(message).font(.subheadline).foregroundStyle(.red)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).readableWidth(724) // level with the composer's edges
                 }
             }.padding(.horizontal, 18).padding(.vertical, 14)
         }
@@ -1655,7 +1731,7 @@ private struct NewChatView: View {
                 TaskComposer(store: store, draft: Binding(
                     get: { store.drafts.first(where: { $0.id == draftID }) ?? current },
                     set: { if let i = store.draftIndex(for: draftID) { store.drafts[i] = $0 } }
-                )).padding(.horizontal, 14).padding(.bottom, 8)
+                )).padding(.horizontal, 14).padding(.bottom, 8).readableWidth()
             }
         }
         .clearTopEdge(draft?.isSending == false && !pastArt)
@@ -1796,7 +1872,7 @@ private struct TaskComposer: View {
                                 .background(Color.signal, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .disabled(loadingPhoto || (ask ? draft.promptText.caption(for: draft.photos) : search.trimmingCharacters(in: .whitespacesAndNewlines)).isEmpty)
-                        .accessibilityLabel(ask ? "Send" : "Open on Mac")
+                        .accessibilityLabel(ask ? "Send" : "Open on Mac").keyboardShortcut(.return)
                     }
                 }
             }
@@ -2312,6 +2388,7 @@ private struct ChatDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 14) // The final spacer already has 14pt of stack spacing.
+                .readableWidth()
             }
             .scrollDismissesKeyboard(.interactively)
             .softTopEdge(!searching)
@@ -2434,7 +2511,7 @@ private struct ChatDetailView: View {
                     // A subagent works for its parent session; Aside doesn't take messages in it either.
                     Label("Subagent session. Read-only.", systemImage: "person.2")
                         .modifier(ReadOnlyLine())
-                } else { detailBottomBar(proxy: proxy) }
+                } else { detailBottomBar(proxy: proxy).readableWidth() }
             }
         }
         .navigationTitle(chat == nil && store.childSessions[chatID] != nil ? "Subagent"
@@ -2640,7 +2717,7 @@ private struct ChatDetailView: View {
                     }.disabled(loadingPhoto || isSubmittingQuick || (!isBusy && store.messagesByChat[chatID] == nil)
                                || (isBusy && !photos.wrappedValue.isEmpty)
                                || composerTextBinding.wrappedValue.caption(for: photos.wrappedValue).isEmpty)
-                    .accessibilityLabel(sendLabel)
+                    .accessibilityLabel(sendLabel).keyboardShortcut(.return)
                 }
             }
             .buttonStyle(.plain).disabled(status == .suspended)

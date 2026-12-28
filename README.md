@@ -81,6 +81,11 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - Long-press a session to copy its title or ID, fork it, archive it or delete it. Home menu → **Archived** lists archived sessions; open them read-only or delete them.
 - The app icon counts unread sessions. Farside has no notifications while it is closed: a free Apple ID can't use Apple's push service.
 
+**iPad**
+- In landscape, and in any window wide enough, the sessions stay at the side with the open conversation next to them. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
+- With a keyboard: ⌘N starts a session, ⌘↩ sends.
+- Farside has one window. **Update from Mac** and auto-renew install it on the one device chosen in `AutoRenew.command`, so install and renew it on an iPad from Xcode, or with `FARSIDE_DEVICE` set to the iPad.
+
 **Conversation**
 - Every prompt you sent and every reply, up to the latest 1,000 messages. Routine runs and other child sessions open read-only.
 - **Started** and **Ended** show the turn times recorded by Aside, in the iPhone’s local time. Older sessions can lack these times.
