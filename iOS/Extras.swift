@@ -640,6 +640,8 @@ struct Routines: View {
     @State private var loading = false
     @State private var error: String?
     @State private var expandedIDs = Set<String>()
+    @State private var filter = RoutineList.Filter.all
+    @State private var search = ""
 
     init(api: API, onOpenChat: @escaping (String) -> Void) {
         self.api = api
@@ -685,6 +687,7 @@ struct Routines: View {
             .background(bg.ignoresSafeArea())
             .sheetPaperToolbar()
             .refreshable { await load() }
+            .searchable(text: $search, prompt: "Search routines")
             .navigationTitle("Routines")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -704,18 +707,28 @@ struct Routines: View {
 
     @ViewBuilder private var content: some View {
         if let routines {
+            let list = RoutineList(routines: routines), groups = list.groups(filter, search: search)
             if routines.isEmpty {
                 status("No Routines", "Scheduled routines from Aside on your Mac appear here.", "Refresh")
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(routines) { routine in
-                        if routine.id != routines.first?.id {
-                            Rectangle()
-                                .fill(ink.opacity(0.10))
-                                .frame(height: 1 / max(scale, 1))
-                                .padding(.horizontal, 16)
+                chips(list.filters)
+                if groups.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("No Matching Routines").font(.callout.weight(.semibold)).foregroundStyle(ink)
+                        Button("Clear Filters") { filter = .all; search = "" }.font(.footnote.weight(.medium)).sheetGlassButton()
+                    }.frame(maxWidth: .infinity).padding(.top, 48)
+                }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { group in
+                        Text(group.title).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(group.routines) { routine in
+                            if routine.id != group.routines.first?.id {
+                                Rectangle().fill(ink.opacity(0.10)).frame(height: 1 / max(scale, 1)).padding(.horizontal, 10)
+                            }
+                            row(routine, words: list.words)
                         }
-                        row(routine)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -732,15 +745,29 @@ struct Routines: View {
         }
     }
 
-    private func row(_ routine: Routine) -> some View {
-        let isExpanded = expandedIDs.contains(routine.id)
-        let style = ExtrasRowPress(ink: ink, shape: shape)
-        let scheduleText = routine.schedule.flatMap { s -> String? in
-            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : ScheduleFormat.describe(trimmed)
+    // Like the chips over the sessions.
+    private func chips(_ filters: [RoutineList.Filter]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(filters, id: \.self) { one in
+                    let on = filter == one
+                    Button { filter = one } label: {
+                        Text(one.rawValue).font(.subheadline.weight(.medium)).foregroundStyle(on ? Color.white : ink)
+                            .padding(.horizontal, 14).frame(minHeight: 34)
+                            .glass(Capsule(), tint: on ? .signal : nil, interactive: true, fill: on ? .signal : ink.opacity(0.06))
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }.glassGroup().padding(.vertical, 2).padding(.horizontal, 18)
         }
-        let nextText = routine.nextRunAt.flatMap { ExtrasFormat.relativeDate(from: $0) }.map { "Next \($0)" }
-        let meta = [scheduleText, nextText].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func row(_ routine: Routine, words: Words) -> some View {
+        let isExpanded = expandedIDs.contains(routine.id), active = routine.status == "active"
+        let schedule = Schedule(routine.schedule)
+        let next = active ? RoutineList.date(routine.nextRunAt) : nil, last = RoutineList.date(routine.lastRun?.updatedAt)
+        let failed = RoutineList.failed(routine)
+        let prompt = routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -749,97 +776,60 @@ struct Routines: View {
                     else { expandedIDs.insert(routine.id) }
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(routine.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        statusBadge(routine.status)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(routine.name).font(.subheadline.weight(.semibold)).foregroundStyle(ink)
+                        if let schedule { line(schedule.isOnce ? "calendar" : "repeat", schedule.text) }
+                        if let next { line("clock", next < words.now ? "Due since \(words.dayAndTime(next).lowercasedFirst)" : "Next: \(words.dayAndTime(next).lowercasedFirst)") }
+                        if failed {
+                            line("exclamationmark.triangle", "Last run failed" + (last.map { ", \(words.day($0).lowercasedFirst)" } ?? ""), .red)
+                        } else if !active, let last { line("checkmark", "Last run: \(words.day(last).lowercasedFirst)") }
                     }
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .font(.footnote)
-                            .foregroundStyle(ink.opacity(0.56))
-                    }
-                    if !routine.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(routine.prompt)
-                            .font(.footnote)
-                            .foregroundStyle(ink.opacity(0.78))
-                            .lineLimit(isExpanded ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(ink.opacity(0.4))
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0)).accessibilityHidden(true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 44)
             }
-            .buttonStyle(style)
+            .buttonStyle(ExtrasRowPress(ink: ink, shape: shape))
             .hoverEffect(.highlight)
-            .accessibilityHint(isExpanded ? "Collapses prompt" : "Expands prompt and shows last run")
+            .accessibilityHint(isExpanded ? "Hides what it does" : "Shows what it does and its last run")
 
             if isExpanded {
-                if let lastRun = routine.lastRun {
-                    let countLabel = routine.runs == 1 ? "1 run" : "\(routine.runs) runs"
-                    Button {
-                        onOpenChat(lastRun.id)
-                        if place == .sheet { dismiss() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("Open last run (\(countLabel))")
-                                .font(.footnote.weight(.medium))
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44).contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 10) {
+                    if !prompt.isEmpty {
+                        Text(prompt).font(.footnote).foregroundStyle(ink.opacity(0.78)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .sheetGlassButton()
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
-                } else {
-                    Text(routine.runs == 0 ? "No runs yet" : "\(routine.runs) \(routine.runs == 1 ? "run" : "runs")")
-                        .font(.footnote)
-                        .foregroundStyle(ink.opacity(0.56))
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
+                    if let lastRun = routine.lastRun {
+                        Button {
+                            onOpenChat(lastRun.id)
+                            if place == .sheet { dismiss() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Open last run (\(routine.runs == 1 ? "1 run" : "\(routine.runs) runs"))").font(.footnote.weight(.medium))
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                            }
+                        }
+                        .sheetGlassButton() // large: a full tap target by itself
+                    } else {
+                        Text(routine.runs == 0 ? "No runs yet" : "\(routine.runs) \(routine.runs == 1 ? "run" : "runs")")
+                            .font(.footnote).foregroundStyle(ink.opacity(0.56))
+                    }
                 }
+                .padding(.horizontal, 10).padding(.bottom, 10)
             }
         }
         .padding(.vertical, 2)
     }
 
-    private func statusBadge(_ raw: String) -> some View {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let label: String
-        let fg: Color
-        let fill: Color
-        switch lower {
-        case "active":
-            label = "Active"
-            fg = Color.activity
-            fill = Color.activity.opacity(0.14)
-        case "paused":
-            label = "Paused"
-            fg = ink.opacity(0.72)
-            fill = ink.opacity(0.10)
-        case "completed":
-            label = "Completed"
-            fg = ink.opacity(0.56)
-            fill = ink.opacity(0.06)
-        default:
-            label = lower.isEmpty ? "Unknown" : lower.capitalized
-            fg = ink.opacity(0.72)
-            fill = ink.opacity(0.08)
-        }
-        return Text(label)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    private func line(_ symbol: String, _ text: String, _ color: Color = .secondary) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).font(.caption).frame(width: 16).accessibilityHidden(true)
+            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(color)
     }
 
     private func status(_ title: String, _ message: String, _ action: String?) -> some View {
@@ -874,129 +864,9 @@ struct Routines: View {
 
 // MARK: - Formatting Helpers
 
-enum ScheduleFormat {
-    private static let dayOrder = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
-    private static let shortNames = ["MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "Thu", "FR": "Fri", "SA": "Sat", "SU": "Sun"]
-    private static let fullNames = ["MO": "Monday", "TU": "Tuesday", "WE": "Wednesday", "TH": "Thursday", "FR": "Friday", "SA": "Saturday", "SU": "Sunday"]
-    private static let allowedKeys: Set<String> = ["FREQ", "INTERVAL", "BYDAY", "BYHOUR", "BYMINUTE", "BYSECOND", "WKST"]
-
-    static func describe(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return raw }
-        let body = trimmed.uppercased().hasPrefix("RRULE:") ? String(trimmed.dropFirst(6)) : trimmed
-
-        var parts: [String: String] = [:]
-        for entry in body.split(separator: ";") {
-            let pair = entry.split(separator: "=", maxSplits: 1)
-            guard pair.count == 2 else { return raw }
-            let key = String(pair[0]).trimmingCharacters(in: .whitespaces).uppercased()
-            let val = String(pair[1]).trimmingCharacters(in: .whitespaces).uppercased()
-            guard allowedKeys.contains(key), !val.isEmpty else { return raw }
-            if key == "BYSECOND", val != "0" { return raw }
-            parts[key] = val
-        }
-
-        guard let freq = parts["FREQ"] else { return raw }
-        let interval: Int
-        if let rawInterval = parts["INTERVAL"] {
-            guard let n = Int(rawInterval), n >= 1 else { return raw }
-            interval = n
-        } else {
-            interval = 1
-        }
-
-        let hour: Int?
-        if let rawHour = parts["BYHOUR"] {
-            guard let h = Int(rawHour), (0...23).contains(h) else { return raw }
-            hour = h
-        } else {
-            hour = nil
-        }
-
-        let minute: Int?
-        if let rawMinute = parts["BYMINUTE"] {
-            guard let m = Int(rawMinute), (0...59).contains(m) else { return raw }
-            minute = m
-        } else {
-            minute = nil
-        }
-
-        let days: [String]?
-        if let rawDays = parts["BYDAY"] {
-            let parsed = rawDays.split(separator: ",").map(String.init)
-            guard !parsed.isEmpty, parsed.allSatisfy({ shortNames[$0] != nil }) else { return raw }
-            let unique = Set(parsed)
-            days = dayOrder.filter { unique.contains($0) }
-        } else {
-            days = nil
-        }
-
-        let timeText: String?
-        if let hour {
-            guard let text = formattedTime(hour: hour, minute: minute ?? 0) else { return raw }
-            timeText = text
-        } else if minute != nil && freq != "HOURLY" {
-            return raw
-        } else {
-            timeText = nil
-        }
-
-        let atTime = timeText.map { " at \($0)" } ?? ""
-
-        switch freq {
-        case "HOURLY":
-            guard days == nil, hour == nil else { return raw }
-            let base = interval == 1 ? "Every hour" : "Every \(interval) hours"
-            if let minute, minute > 0 {
-                return "\(base) at :\(String(format: "%02d", minute))"
-            }
-            return base
-
-        case "DAILY":
-            if let days {
-                guard interval == 1 else { return raw }
-                return "\(dayPhrase(days, interval: 1))\(atTime)"
-            }
-            let base = interval == 1 ? "Every day" : "Every \(interval) days"
-            return "\(base)\(atTime)"
-
-        case "WEEKLY":
-            if let days {
-                return "\(dayPhrase(days, interval: interval))\(atTime)"
-            }
-            let base = interval == 1 ? "Every week" : "Every \(interval) weeks"
-            return "\(base)\(atTime)"
-
-        case "MONTHLY":
-            guard days == nil else { return raw }
-            let base = interval == 1 ? "Every month" : "Every \(interval) months"
-            return "\(base)\(atTime)"
-
-        default:
-            return raw
-        }
-    }
-
-    private static func dayPhrase(_ days: [String], interval: Int) -> String {
-        let set = Set(days)
-        let weekdays: Set<String> = ["MO", "TU", "WE", "TH", "FR"]
-        let weekends: Set<String> = ["SA", "SU"]
-        if set.count == 7 && interval == 1 { return "Every day" }
-        if set == weekdays { return interval == 1 ? "Weekdays" : "Every \(interval) weeks on weekdays" }
-        if set == weekends { return interval == 1 ? "Weekends" : "Every \(interval) weeks on weekends" }
-        if days.count == 1, let name = fullNames[days[0]] {
-            return interval == 1 ? "Every \(name)" : "Every \(interval) weeks on \(name)"
-        }
-        let list = days.compactMap { shortNames[$0] }.joined(separator: ", ")
-        return interval == 1 ? "Every \(list)" : "Every \(interval) weeks on \(list)"
-    }
-
-    private static func formattedTime(hour: Int, minute: Int) -> String? {
-        var comps = DateComponents()
-        comps.hour = hour
-        comps.minute = minute
-        return Calendar.current.date(from: comps)?.formatted(date: .omitted, time: .shortened)
-    }
+private extension String {
+    // "Today at 8:00 AM" inside a sentence. Names of days and months keep their capital.
+    var lowercasedFirst: String { ["Today", "Tomorrow", "Yesterday"].contains(where: hasPrefix) ? prefix(1).lowercased() + dropFirst() : self }
 }
 
 private extension OutputFile {
