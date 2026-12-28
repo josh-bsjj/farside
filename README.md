@@ -95,6 +95,7 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - Aside’s CLI accepts text. Farside saves the selected photos on your Mac and includes their local paths in the prompt for Aside’s `read_file` tool. Your model needs image support. Aside may ask you to approve file access on the Mac.
 - Tap a photo in the conversation to enlarge it. Farside shows older user photos when Aside still has the attachment or image data, up to 8 MiB each. Missing images have a Retry button.
 - Replies show headings, lists, quotes, tables and code blocks with **Copy**. Cited sources show as numbered links, the same as in Aside.
+- Screenshots linked in replies from the same session’s `.internal` folder appear in place. Tap to zoom or share, or retry if a screenshot is unavailable. Update the Mac helper and app together.
 - **Worked for** above a reply says how long Aside worked on that turn.
 - Errors, interrupted turns, context compaction and retries show in the conversation where they happened, with Aside's wording.
 - Tap a step to see its command output or file diff. Tap a subagent step to open the subagent's session read-only.

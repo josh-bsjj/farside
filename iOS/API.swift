@@ -76,10 +76,36 @@ struct Routine: Identifiable, Hashable, Codable, Sendable {
     let lastRun: LastRun?
     let runs: Int
 }
+// The helper authorizes each image. Never interpret a Markdown path as a fetch request.
+struct ReplyProof: Codable, Hashable {
+    let ref, markdown: String
+    let alt: String
+    let offset: Int
+
+    enum Part: Equatable { case text(String), image(ReplyProof) }
+
+    static func parts(in text: String, proofs: [ReplyProof]) -> [Part] {
+        var result: [Part] = []
+        var cursor = text.startIndex
+        for proof in proofs where !proof.markdown.isEmpty {
+            let length = proof.markdown.utf16.count
+            guard proof.offset >= 0, proof.offset <= text.utf16.count - length,
+                  let match = Range(NSRange(location: proof.offset, length: length), in: text),
+                  match.lowerBound >= cursor, text[match] == proof.markdown else { continue }
+            if cursor < match.lowerBound { result.append(.text(String(text[cursor..<match.lowerBound]))) }
+            result.append(.image(proof))
+            cursor = match.upperBound
+        }
+        if cursor < text.endIndex { result.append(.text(String(text[cursor...]))) }
+        return result
+    }
+}
+
 struct Message: Codable, Hashable {
     let role, text: String
     var startedAt, endedAt: String?
     var images: [String]?
+    var proofs: [ReplyProof]?
     var eventID: String?
     var steps: [Step]?   // role "steps": what Aside did between messages, as its side panel lists it
     var notice: Notice?  // role "notice": error, stopped, compaction or retry, where it happened
