@@ -28,7 +28,7 @@ extension Reach {
     }
 }
 
-/// At the top left of Sessions: whose sessions these are, how that Mac is reached, and the way to the others.
+/// Next to the title of Sessions, with two or more Macs: whose sessions these are, how that Mac is reached, and the way to the others.
 struct MacSwitcher: View {
     let macs: Macs
     let mac: PairedMac

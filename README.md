@@ -74,14 +74,14 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 
 **Getting around**
 - Four tabs: **Sessions**, **Routines**, **Memory** and **Settings**. On an iPhone, and in a narrow iPad window, they are a bar at the bottom, which makes room for an open conversation. On an iPad they are a sidebar you can close.
-- At the top left of Sessions is the Mac whose sessions you see: tap it for the others and how each is reached. ••• has Refresh, Projects, Watch a Tab and Archived. **Settings** has your Macs, notifications, updates, Connect from Anywhere and Disconnect.
+- With two or more Macs, the one whose sessions you see is next to the title: tap it for the others and how each is reached. With one, it is under Settings. ••• has Refresh, Projects, Watch a Tab and Archived. **Settings** has your Macs, notifications, updates, Connect from Anywhere and Disconnect.
 - Changing tabs keeps what you had open. All four show the same Mac.
 
 **Sessions** (the first tab)
 - Every saved session from Aside's side panel, like a messages app: title, time, and the last message (yours start with "You:").
 - Grouped as in Aside: **Needs your attention**, **Pinned**, **Today**, **Yesterday**, **Previous 7 days** and **Older**. Each row shows what the session is doing: "Working for 3m", the question it asked you, or why it failed. Routine runs, subagents and side chats have their own icon.
 - Filter by **Needs you**, **Running**, **Unread**, **Failed**, **Pinned** or **Temporary**. Search matches titles on the phone and the latest prompt and reply on the Mac.
-- **Projects** (the first chip, or •••) lists the Mac's projects from Aside, also empty and archived ones, with how many sessions each has. Tap one to see only its sessions, **No project** for the rest, or **All sessions**. Farside goes by the project's ID, so renaming one changes nothing and two with the same name stay apart. An open session shows its project under its title. Each Mac keeps its own choice.
+- **Projects** (•••) lists the Mac's projects from Aside, also empty and archived ones, with how many sessions each has. Tap one to see only its sessions, **No project** for the rest, or **All sessions**. Farside goes by the project's ID, so renaming one changes nothing and two with the same name stay apart. An open session shows its project under its title. Each Mac keeps its own choice.
 - **Up next** shows the next scheduled routine.
 - Tap **New session** (top right) and ask Aside anything. Choose the model, thinking effort, speed and permission (**Guard** asks before sensitive actions; **Full access** never asks, and Farside confirms it first). **Search** mode opens a web search or an address in Aside on the Mac instead.
 - Long-press a session to copy its title or ID, fork it, archive it or delete it. ••• → **Archived** lists archived sessions; open them read-only or delete them.

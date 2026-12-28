@@ -53,8 +53,7 @@ struct Chats: View {
             Tab("Routines", systemImage: "clock.arrow.circlepath", value: Navigation.Tab.routines) {
                 Routines(api: store.api) { run in
                     store.routineRuns.insert(run)
-                    store.show(run)
-                    navigation.tab = .sessions
+                    inSessions { store.show(run) }
                 }.environment(\.place, .tab)
             }
             Tab("Memory", systemImage: "brain", value: Navigation.Tab.memory) { MemorySearch(api: store.api).environment(\.place, .tab) }
@@ -94,8 +93,7 @@ struct Chats: View {
         .onAppear { Stores.show(store) }
         .onChange(of: macs.tap, initial: true) { if let tap = macs.takeTap(for: mac.id) {
             navigation.closeSheets() // or the session stays behind one
-            navigation.tab = .sessions
-            if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } }
+            inSessions { if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } } }
         } }
         .alert("Can’t Open This Session", isPresented: Binding(get: { opening?.error != nil }, set: { if !$0 { opening = nil } }), presenting: opening) { failed in
             if failed.canRetry { Button("Try Again") { Task { await open(failed.alert) } } }
@@ -124,6 +122,13 @@ struct Chats: View {
                 }
             }
         }
+    }
+
+    // Another tab first: a conversation that opens during the change keeps the bar at the bottom.
+    private func inSessions(_ show: @escaping () -> Void) {
+        guard navigation.tab != .sessions else { return show() }
+        navigation.tab = .sessions
+        Task { try? await Task.sleep(for: .milliseconds(80)); show() }
     }
 
     // The list next to the open conversation needs regular width and room for both: an open sidebar can take it. What is open
@@ -1376,14 +1381,15 @@ private struct SessionListView: View {
         .navigationTitle(pastArt ? "Sessions" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { switcher }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshSessions(userInitiated: true) } }
                     Button("Projects", systemImage: "folder") { showProjects = true }
                     Button("Watch a Tab", systemImage: "play.rectangle") { showTabs = true }
                     Button("Archived", systemImage: "archivebox") { store.open(.archived) }
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("New session", systemImage: "square.and.pencil", action: onNewChat).keyboardShortcut("n")
             }
         }
@@ -1440,7 +1446,7 @@ private struct SessionListView: View {
                 Text("Sessions").font(.custom("Baskerville-Italic", size: 40, relativeTo: .largeTitle)).tracking(-1.2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if store.hasLoadedSessions {
+                if switcher.macs.all.count > 1 { switcher } else if store.hasLoadedSessions {
                     let count = store.sessions.filter { ProjectList.holds(store.scope, $0) }.count
                     Text(count == 1 ? "1 session" : "\(count) sessions")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -1468,7 +1474,8 @@ private struct SessionListView: View {
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { showProjects = true } label: {
+                // Projects are in the ••• menu. While one filters the list, it says so here.
+                if scopeName != nil { Button { showProjects = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "folder")
                         Text(scopeName ?? "Projects").lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
@@ -1477,7 +1484,7 @@ private struct SessionListView: View {
                     .padding(.horizontal, 14).frame(minHeight: 34)
                     .glass(Capsule(), tint: scopeName == nil ? nil : .activity.opacity(0.18), interactive: true, fill: .ink.opacity(scopeName == nil ? 0.06 : 0.14))
                     .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Projects").accessibilityValue(scopeName ?? "All sessions")
+                }.buttonStyle(.plain).accessibilityLabel("Projects").accessibilityValue(scopeName ?? "All sessions") }
                 ForEach(["All", "Needs you", "Running", "Unread", "Failed", "Pinned", "Temporary"], id: \.self) { name in
                     Button { filter = name } label: {
                         Text(name).font(.subheadline.weight(.medium))
