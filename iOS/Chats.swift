@@ -93,7 +93,7 @@ struct Chats: View {
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
         .onAppear { Stores.show(store) }
         .onChange(of: macs.tap, initial: true) { if let tap = macs.takeTap(for: mac.id) {
-            Task { await navigation.closeSheets() } // or the session opens behind one
+            navigation.closeSheets() // or the session stays behind one
             navigation.tab = .sessions
             if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } }
         } }

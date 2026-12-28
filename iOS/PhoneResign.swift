@@ -412,16 +412,17 @@ struct ResignQuestions: ViewModifier {
     @State private var password = ""
     @State private var remember = true
     @State private var code = ""
-    @State private var clear = false   // no sheet is in the way: iOS shows one thing at a time
+    @State private var clear = false   // nothing is in the way
 
     private var shown: PhoneResign.Ask? { clear ? resign.ask : nil }
 
     func body(content: Content) -> some View {
         content
-            .task(id: resign.ask != nil) {
+            .task(id: [resign.ask != nil, resign.lastError != nil]) {
                 clear = false
-                guard resign.ask != nil else { return }
-                await navigation.closeSheets()
+                guard resign.ask != nil || resign.lastError != nil else { return }
+                if resign.ask != nil { navigation.closeSheets() } // the signer waits for it; a failure can wait for you
+                await navigation.uncovered()
                 if !Task.isCancelled { clear = true }
             }
         // Closing a question any other way counts as Cancel, so the signer never waits forever.
@@ -459,7 +460,7 @@ struct ResignQuestions: ViewModifier {
             Text("Your Apple ID has the most development certificates it can. Farside needs its own. Revoke one that nothing uses: apps signed with a revoked certificate stop opening until they're re-signed. Don't revoke your Mac's or another sideloading app's.")
         }
         // A failed run says so at once; Copy Details gives the error report (no password, Apple ID or tokens).
-        .alert("Re-signing didn't finish", isPresented: Binding(get: { resign.lastError != nil && navigation.sheets == 0 }, set: { if !$0 { resign.lastError = nil } })) {
+        .alert("Re-signing didn't finish", isPresented: Binding(get: { clear && resign.lastError != nil }, set: { if !$0 { resign.lastError = nil } })) {
             if let d = resign.details {
                 Button("Copy Details") {
                     let info = Bundle.main.infoDictionary

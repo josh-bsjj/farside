@@ -9,17 +9,20 @@ import SwiftUI
 
     func open(_ setting: Setting) { (settings, tab) = ([setting], .settings) }
 
-    /// Sheets and covers on screen (`makesWay`), and the call to close them.
-    fileprivate(set) var sheets = 0
+    /// The call to close sheets and covers (`makesWay`).
     fileprivate(set) var closing = 0
 
-    /// Closes what lies over the app, so what comes next is seen: a session from a tapped notification, or a question. Returns
-    /// once they are gone.
-    func closeSheets() async {
-        guard sheets > 0 else { return }
-        closing += 1
-        for _ in 0..<30 where sheets > 0 { try? await Task.sleep(for: .milliseconds(100)) }
-        try? await Task.sleep(for: .milliseconds(300)) // iOS is done with the last one a moment later
+    /// Something lies over the app: a sheet, a cover, an alert, a picker. Asked of the system, so it is never out of step.
+    private var isCovered: Bool {
+        UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.windows.contains { $0.rootViewController?.presentedViewController != nil } == true }
+    }
+
+    /// Closes what lies over the app, so what comes next is seen: a session from a tapped notification, or a question.
+    func closeSheets() { if isCovered { closing += 1 } }
+
+    /// Returns once nothing lies over the app any more. iOS shows one thing at a time, and drops what comes second.
+    func uncovered() async {
+        while isCovered, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }
     }
 }
 
@@ -33,8 +36,6 @@ private struct MakesWay: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content
-            .onAppear { navigation?.sheets += 1 }
-            .onDisappear { navigation?.sheets -= 1 }
             .onChange(of: navigation?.closing) { dismiss() }
     }
 }

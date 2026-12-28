@@ -8,6 +8,7 @@ import UserNotifications
     @State private var reach: Reach
     @State private var push: Push
     @State private var navigation = Navigation()
+    @State private var sayLost = false
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
     private let taps: Taps
     @Environment(\.scenePhase) private var phase
@@ -41,7 +42,11 @@ import UserNotifications
                 .alert("Not Saved", isPresented: Binding(get: { macs.unsaved != nil }, set: { if !$0 { macs.unsaved = nil } }), presenting: macs.unsaved) { _ in
                     Button("OK", role: .cancel) {}
                 } message: { Text($0) }
-                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost && navigation.sheets == 0 }, set: { macs.tapLost = $0 })) {
+                .task(id: macs.tapLost) {
+                    sayLost = false
+                    if macs.tapLost { navigation.closeSheets(); await navigation.uncovered(); sayLost = !Task.isCancelled }
+                }
+                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { sayLost && macs.tapLost }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
                 .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected); navigation.settings = [] } // Settings shows the new Mac's
