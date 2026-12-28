@@ -26,7 +26,7 @@ extension Reach {
     }
 }
 
-/// Under the list's title, with two Macs or more: whose sessions these are, and the way to the others.
+/// At the top left of Sessions: whose sessions these are, how that Mac is reached, and the way to the others.
 struct MacSwitcher: View {
     let macs: Macs
     let mac: PairedMac
@@ -34,30 +34,25 @@ struct MacSwitcher: View {
     @Environment(Reach.self) private var reach
 
     var body: some View {
-        if macs.all.count > 1 {
-            let status = reach.status[mac.id] ?? .unknown
-            Menu {
-                ForEach(macs.all) { one in
-                    Toggle(isOn: Binding(get: { one.id == mac.id }, set: { _ in macs.select(one.id) })) {
-                        Label(one.name, systemImage: one.symbol)
-                        Text(reach.label(one, shown: one.id == mac.id))
-                    }
+        let status = reach.status[mac.id] ?? .unknown
+        Menu {
+            ForEach(macs.all) { one in
+                Toggle(isOn: Binding(get: { one.id == mac.id }, set: { _ in macs.select(one.id) })) {
+                    Label(one.name, systemImage: one.symbol)
+                    Text(reach.label(one, shown: one.id == mac.id))
                 }
-                Divider()
-                Button("Check Again", systemImage: "arrow.clockwise") { for one in macs.all { reach.check(one.api) } }
-                Button("Manage Macs", systemImage: "slider.horizontal.3", action: manage)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: mac.symbol)
-                    Text(mac.name).lineLimit(1).layoutPriority(1)
-                    if !status.isConnected && status != .unknown { Text("· " + status.label).fontWeight(.regular).lineLimit(1) }
-                    Image(systemName: "chevron.down").font(.caption2.bold())
-                }
-                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityLabel("Mac").accessibilityValue("\(mac.name), \(status.label)").accessibilityHint("Shows another Mac’s sessions")
+            Divider()
+            Button("Check Again", systemImage: "arrow.clockwise") { for one in macs.all { reach.check(one.api) } }
+            Button("Manage Macs", systemImage: "slider.horizontal.3", action: manage)
+        } label: {
+            // One text: the bar keeps only the icon of a label made of several views, and the name is the point. It also ignores a
+            // width, so a long name is cut here. A Mac that doesn't answer shows here too, not only in the menu.
+            let away = !status.isConnected && status != .unknown && status != .checking
+            Text("\(Image(systemName: away ? "exclamationmark.triangle" : mac.symbol)) \(mac.name.count > 18 ? mac.name.prefix(17).trimmingCharacters(in: .whitespaces) + "…" : mac.name) \(Image(systemName: "chevron.down"))")
+                .font(.subheadline.weight(.semibold))
         }
+        .accessibilityLabel("Mac").accessibilityValue("\(mac.name), \(status.label)").accessibilityHint("Shows another Mac’s sessions")
     }
 }
 
@@ -68,15 +63,16 @@ struct MacsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Reach.self) private var reach
     @State private var adding = false
-    @State private var open: [String] = []
+    @State private var open: String?
+    @Environment(\.place) private var place
 
     var body: some View {
-        NavigationStack(path: $open) {
+        ScreenStack {
             List {
                 Section {
                     ForEach(macs.all) { mac in
                         HStack(spacing: 12) {
-                            Button { dismiss(); macs.select(mac.id) } label: {
+                            Button { if place == .sheet { dismiss() }; macs.select(mac.id) } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: mac.symbol).foregroundStyle(.secondary).frame(width: 28)
                                     VStack(alignment: .leading, spacing: 2) {
@@ -88,7 +84,7 @@ struct MacsView: View {
                                 }.contentShape(Rectangle())
                             }
                             .accessibilityAddTraits(mac.id == macs.selected ? .isSelected : [])
-                            Button { open = [mac.id] } label: { Image(systemName: "info.circle").frame(width: 36, height: 44).contentShape(Rectangle()) }
+                            Button { open = mac.id } label: { Image(systemName: "info.circle").frame(width: 36, height: 44).contentShape(Rectangle()) }
                                 .foregroundStyle(.secondary).accessibilityLabel("Connection and name of \(mac.name)")
                         }.buttonStyle(.plain)
                     }
@@ -99,16 +95,16 @@ struct MacsView: View {
             }
             .refreshable { for mac in macs.all { reach.check(mac.api) } }
             .navigationTitle("Macs").navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: String.self) { id in
+            .navigationDestination(item: $open) { id in
                 if let mac = macs.all.first(where: { $0.id == id }) {
                     MacDetail(macs: macs, mac: mac) {
-                        open = []
-                        if mac.id == macs.selected { dismiss() } // it takes this sheet with it
+                        open = nil
+                        if place == .sheet, mac.id == macs.selected { dismiss() } // it takes this sheet with it
                         remove(mac)
                     }
                 }
             }
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { if place == .sheet { Button("Done") { dismiss() } } }
         }
         .tint(Color.ink)
         .task { for mac in macs.all { reach.check(mac.api, quietly: true) } }
@@ -164,7 +160,7 @@ struct MacDetail: View {
                 }
             } header: { Text("Ways to this Mac") } footer: {
                 Text(Remote.isOn(mac.id) ? "For this Mac only. When you shut out the local network or VPNs, Farside sends nothing over a connection it can’t tell."
-                     : "For this Mac only. Connect from Anywhere is off: turn it on under ••• → Farside App. When you shut out the local network or VPNs, Farside sends nothing over a connection it can’t tell.")
+                     : "For this Mac only. Connect from Anywhere is off: turn it on under Settings → Farside App. When you shut out the local network or VPNs, Farside sends nothing over a connection it can’t tell.")
             }
             .tint(.signal)
             Section {

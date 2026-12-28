@@ -633,6 +633,7 @@ struct Routines: View {
     private let onOpenChat: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.place) private var place
     @Environment(\.displayScale) private var scale
 
     @State private var routines: [Routine]?
@@ -650,7 +651,7 @@ struct Routines: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
 
     var body: some View {
-        NavigationStack {
+        ScreenStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let error, routines != nil {
@@ -687,9 +688,7 @@ struct Routines: View {
             .navigationTitle("Routines")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
+                if place == .sheet { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await load() } } label: {
                         Image(systemName: "arrow.clockwise")
@@ -786,7 +785,7 @@ struct Routines: View {
                     let countLabel = routine.runs == 1 ? "1 run" : "\(routine.runs) runs"
                     Button {
                         onOpenChat(lastRun.id)
-                        dismiss()
+                        if place == .sheet { dismiss() }
                     } label: {
                         HStack(spacing: 6) {
                             Text("Open last run (\(countLabel))")
@@ -1073,6 +1072,7 @@ extension View {
 struct MemorySearch: View {
     let api: API
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.place) private var place
     @State private var query = ""
     @State private var hits: [MemoryHit]?
     @State private var searched = ""
@@ -1081,7 +1081,7 @@ struct MemorySearch: View {
     @State private var loading = false
 
     var body: some View {
-        NavigationStack {
+        ScreenStack {
             List {
                 if loading { HStack { Spacer(); ProgressView().tint(Color.activity); Spacer() } }
                 else if let error { Text(error).foregroundStyle(.secondary) }
@@ -1107,7 +1107,7 @@ struct MemorySearch: View {
                 search?.cancel(); search = Task { await run() }
             }
             .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { if place == .sheet { Button("Done") { dismiss() } } }
         }
         .tint(Color.ink)
     }

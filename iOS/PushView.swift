@@ -39,14 +39,15 @@ extension Push {
     }
 }
 
-/// ••• > Notifications: this device's permission, then each Mac with its own switches.
+/// Settings > Notifications: this device's permission, then each Mac with its own switches.
 struct NotificationsView: View {
     let push: Push
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.place) private var place
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        NavigationStack {
+        ScreenStack {
             List {
                 Section {
                     if !push.isAvailable {
@@ -68,7 +69,7 @@ struct NotificationsView: View {
             }
             .refreshable { await load() }
             .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { if place == .sheet { Button("Done") { dismiss() } } }
         }
         .tint(Color.ink)
         .task { await load() }

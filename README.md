@@ -72,18 +72,23 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 
 ## Features
 
-**Sessions** (the home screen)
+**Getting around**
+- Four tabs: **Sessions**, **Routines**, **Memory** and **Settings**. On an iPhone, and in a narrow iPad window, they are a bar at the bottom, which makes room for an open conversation. On an iPad they are a sidebar you can close.
+- At the top left of Sessions is the Mac whose sessions you see: tap it for the others and how each is reached. ••• has Refresh, Projects, Watch a Tab and Archived. **Settings** has your Macs, notifications, updates, Connect from Anywhere and Disconnect.
+- Changing tabs keeps what you had open. All four show the same Mac.
+
+**Sessions** (the first tab)
 - Every saved session from Aside's side panel, like a messages app: title, time, and the last message (yours start with "You:").
 - Grouped as in Aside: **Needs your attention**, **Pinned**, **Today**, **Yesterday**, **Previous 7 days** and **Older**. Each row shows what the session is doing: "Working for 3m", the question it asked you, or why it failed. Routine runs, subagents and side chats have their own icon.
 - Filter by **Needs you**, **Running**, **Unread**, **Failed**, **Pinned** or **Temporary**. Search matches titles on the phone and the latest prompt and reply on the Mac.
 - **Projects** (the first chip, or •••) lists the Mac's projects from Aside, also empty and archived ones, with how many sessions each has. Tap one to see only its sessions, **No project** for the rest, or **All sessions**. Farside goes by the project's ID, so renaming one changes nothing and two with the same name stay apart. An open session shows its project under its title. Each Mac keeps its own choice.
 - **Up next** shows the next scheduled routine.
 - Tap **New session** (top right) and ask Aside anything. Choose the model, thinking effort, speed and permission (**Guard** asks before sensitive actions; **Full access** never asks, and Farside confirms it first). **Search** mode opens a web search or an address in Aside on the Mac instead.
-- Long-press a session to copy its title or ID, fork it, archive it or delete it. Home menu → **Archived** lists archived sessions; open them read-only or delete them.
+- Long-press a session to copy its title or ID, fork it, archive it or delete it. ••• → **Archived** lists archived sessions; open them read-only or delete them.
 - The app icon counts unread sessions. By default Farside has no notifications while it is closed: a free Apple ID can't use Apple's push service. With a paid Apple Developer membership you can set up [alerts](#alerts).
 
 **iPad**
-- In landscape, and in any window wide enough, the sessions stay at the side with the open conversation next to them. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
+- In landscape, and in any window with room for both, the session list stays next to the open conversation. With the sidebar open in portrait there is room for one: close it, or go back, for the list. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
 - With a keyboard: ⌘N starts a session, ⌘↩ sends.
 - Farside has one window. **Update from Mac** and auto-renew install it on the one device chosen in `AutoRenew.command`, so install and renew it on an iPad from Xcode, or with `FARSIDE_DEVICE` set to the iPad.
 
@@ -117,13 +122,13 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - Outputs: the files a session made (artifacts, output and attachments). Tap to preview with Quick Look, or share.
 - Links: sources the session cited, other sources, tabs it opened, and other links in messages. Open them on the phone or on the Mac.
 
-**Routines** (home menu → Routines)
+**Routines** (the Routines tab)
 - Your scheduled Aside routines: schedule, status, next run, and a link to the last run.
 
-**Memory** (home menu → Search Memory)
+**Memory** (the Memory tab)
 - Search what Aside remembers. Needs Memory turned on in Aside.
 
-**Farside App** (home menu → Farside App)
+**Farside App** (Settings → Farside App)
 - How long this install keeps opening, and when the Mac renews it next.
 - The installed version, and **Update on iPhone** once you set it up (below).
 - Until then: any newer commits on the Mac, and **Update from Mac** to install them.
@@ -184,7 +189,7 @@ Pair an iPhone and an iPad (up to 8 devices) with the same Mac: run `Pair.comman
 Use Farside on mobile data or any Wi-Fi, with no VPN, no account and no port open on your router.
 
 1. Install Rust (see [Requirements](#requirements)). If Farside was installed without it, run `Update.command`, then `AutoRenew.command` or **Update from Mac**.
-2. With the iPhone on the Mac's network, open home menu → **Farside App** and turn on **Connect from Anywhere**.
+2. With the iPhone on the Mac's network, open **Settings** → **Farside App** and turn on **Connect from Anywhere**.
 
 The phone still uses your Wi-Fi or Tailscale when the Mac answers there. If not, it finds the Mac through [iroh](https://iroh.computer), an open source peer-to-peer library, and connects to it directly when both networks allow it. If they don't, as on some mobile networks, the encrypted traffic goes through one of iroh's free public relays. Text is quick there, but a relay passes only about 60 KB a second, so pictures take a few seconds. The relays are iroh's to offer: they come with no guarantee and are meant for personal use.
 
@@ -192,7 +197,7 @@ While it is on, a small program (`SidecarTunnel`) keeps running on the Mac, one 
 
 ### Several Macs
 
-Farside can be paired with more than one Mac, each with its own Aside. Install the helper on each Mac, then add it on the phone: ••• → **Macs** → **Add a Mac**, and scan the code that Mac shows. With two or more, the name under **Sessions** says whose sessions you see; tap it to change. Farside takes each Mac's name from its System Settings; **Macs** also renames and removes them.
+Farside can be paired with more than one Mac, each with its own Aside. Install the helper on each Mac, then add it on the phone: **Settings** → **Macs** → **Add a Mac**, and scan the code that Mac shows. The name at the top left of **Sessions** says whose sessions you see; tap it to change. Farside takes each Mac's name from its System Settings; **Macs** also renames and removes them.
 
 - Each Mac has its own pairing, certificate, Connect from Anywhere keys, saved list and drafts. Removing one leaves the others as they are. A pairing made before this becomes the first Mac, without scanning again.
 - A message always goes to the Mac whose session you sent it in, also when you change to another Mac while it is on its way. Its answer waits there.
@@ -224,7 +229,7 @@ Never: what you stopped yourself, temporary, private and archived sessions, suba
 1. At developer.apple.com, turn on **Push Notifications** for Farside's bundle ID, and make an **APNs key**, best limited to that one app and to the sandbox. Keep the .p8 file safe.
 2. Build and install the **Farside Push** scheme from Xcode with your team and that bundle ID. Installed over the default build with the same bundle ID, it keeps your pairings.
 3. On each Mac, run `Update.command`, then `Notifications.command`. It asks for the key's file, its ID, your team ID, the bundle ID and the environment: `sandbox` for a build from Xcode.
-4. In Farside: ••• → **Notifications** → turn on **Alerts** for a Mac, then **Send a Test Alert**.
+4. In Farside: **Settings** → **Notifications** → turn on **Alerts** for a Mac, then **Send a Test Alert**.
 
 **Turn it off:** the switch, for one Mac on one device. `Notifications.command` → `off` removes the key and every registration from that Mac; revoke the key at Apple if you no longer need it. To go back to the default build, install the **Farside** scheme. Signing a device out, or changing Aside's account, also ends its alerts.
 
@@ -289,7 +294,7 @@ Optional. The iPhone renews and updates Farside itself with your free Apple ID, 
    ```sh
    cd Resign && cargo run --release --locked --bin pairfile -- <iPhone UDID> ~/Downloads/farside-pairing.plist
    ```
-3. AirDrop the file to the iPhone. In Farside, open ••• → Farside App → **Import Pairing File**. Then delete the file on the Mac; it holds a key the iPhone trusts.
+3. AirDrop the file to the iPhone. In Farside, open Settings → Farside App → **Import Pairing File**. Then delete the file on the Mac; it holds a key the iPhone trusts.
 4. For Update on iPhone only: updates come from your own free [Supabase](https://supabase.com) project. Create one, apply `supabase/migrations/` to it (`supabase link --project-ref <ref>` then `supabase db push`), turn off **Allow new users to sign up** (Authentication → Sign In / Providers), and sign in with `supabase login`.
 5. For Update on iPhone only: on the Mac, run `FARSIDE_SUPABASE_REF=<ref> node Mac/release.mjs --setup` once. It makes the update account and the update-signing key, both kept in the Mac Keychain, and prints the public key. Paste that key into `publicKey` in `iOS/AppUpdate.swift` and commit, so your phone trusts only your updates. Then install that build once (**Update from Mac**).
 
@@ -352,6 +357,7 @@ Farside/
 │   ├── Macs.swift        the paired Macs: Keychain, migration, choice
 │   ├── MacSwitcher.swift the Mac menu, the Macs screen, one Mac's connection
 │   ├── Reach.swift       how each Mac is reached: network, rules, status, tries
+│   ├── Navigation.swift  the tabs, and the Settings tab
 │   ├── Chats.swift       session list, conversation, composer, model picker
 │   ├── Push.swift        alerts, with PushView.swift (the Notifications screen)
 │   ├── Projects.swift    projects by ID, with ProjectsView.swift

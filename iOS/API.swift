@@ -678,13 +678,13 @@ struct API: Codable, Hashable, Sendable {
         }
         let away = tunnel ? await Tunnel.port?(pin) : nil
         if tried.isEmpty, away == nil {
-            throw ConnectionError("None of the ways you allow for this Mac is available now. Connect your VPN, or change its connection under ••• → Macs.", .notAllowed)
+            throw ConnectionError("None of the ways you allow for this Mac is available now. Connect your VPN, or change its connection under Settings → Macs.", .notAllowed)
         }
         if !rules.isDefault, away == nil {
-            throw ConnectionError("Can’t reach the paired Mac over the ways you allow for it. Check your connection, or change this under ••• → Macs.", .unreachable)
+            throw ConnectionError("Can’t reach the paired Mac over the ways you allow for it. Check your connection, or change this under Settings → Macs.", .unreachable)
         }
         throw ConnectionError(away == nil
-            ? "Can’t reach the paired Mac. Check Wi-Fi, your VPN or your Personal Hotspot, and keep the Mac awake. For mobile data, turn on Connect from Anywhere (••• → Farside App) while you’re on your Mac’s Wi-Fi."
+            ? "Can’t reach the paired Mac. Check Wi-Fi, your VPN or your Personal Hotspot, and keep the Mac awake. For mobile data, turn on Connect from Anywhere (Settings → Farside App) while you’re on your Mac’s Wi-Fi."
             : "Can’t reach the paired Mac. Check that this iPhone and the Mac are online, and keep the Mac awake.", .unreachable)
         } catch let error as ConnectionError { throw fail(error) }
     }

@@ -7,6 +7,7 @@ import UserNotifications
     @State private var macs: Macs
     @State private var reach: Reach
     @State private var push: Push
+    @State private var navigation = Navigation()
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
     private let taps: Taps
     @Environment(\.scenePhase) private var phase
@@ -34,12 +35,12 @@ import UserNotifications
                     Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
-                .environment(reach).environment(push)
+                .environment(reach).environment(push).environment(navigation)
                 .task { await push.readAccess(); push.start() } // each launch: Apple may have a new token
                 .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
-                .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected) }
+                .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected); navigation.settings = [] } // Settings shows the new Mac's
                 .onChange(of: phase) {
                     cover(phase == .background); Remote.phase(phase)
                     if phase == .active, macs.problem != nil { macs.load() }
