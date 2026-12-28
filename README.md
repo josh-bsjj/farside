@@ -189,7 +189,11 @@ Farside can be paired with more than one Mac, each with its own Aside. Install t
 
 - Each Mac has its own pairing, certificate, Connect from Anywhere keys, saved list and drafts. Removing one leaves the others as they are. A pairing made before this becomes the first Mac, without scanning again.
 - A message always goes to the Mac whose session you sent it in, also when you change to another Mac while it is on its way. Its answer waits there.
-- When a Mac is off, Farside shows its saved list and says it can't reach it. It never tries another Mac instead.
+- **Status:** the menu and **Macs** say for each Mac whether it answers and over what: local network, Tailscale, a private VPN or Connect from Anywhere. That is read from the connection it answered on. When this device can't tell, it says "Direct connection". A Mac that doesn't answer is "Can't reach it", with the last contact and **Try Again**: asleep, off and another network look the same from here. An ended pairing and a changed certificate have their own words.
+- **Ways to a Mac:** **Macs** → ⓘ allows or shuts out the local network, VPNs and Connect from Anywhere for that Mac, and picks which to try first. By default all are allowed, as before. This never turns Connect from Anywhere on. With the local network or VPNs shut out, nothing of yours goes over another connection, nor over one that can't be told. The check whether the Mac answers comes first and carries only this device's access, inside the pinned connection.
+- When the network changes, and when you come back to Farside, every Mac is asked again on its own, with longer and longer waits, and the list loads once the Mac on screen is back. Until then the list says how old it is. Drafts wait too. Nothing is sent by itself: a message whose answer got lost says so, and you decide.
+- A notice from Farside opens its session on the Mac it came from. When that Mac can't be reached, you see why and can try again.
+- When a Mac doesn't answer, Farside never tries another Mac instead.
 - Connect from Anywhere has a switch for each Mac, and works for the one on screen.
 - The icon's count, and notices while Farside is in the background, are for the Mac on screen.
 - After `Uninstall.command` and a new install, a Mac has a new certificate and shows up as another Mac. Remove the old one.
@@ -308,7 +312,8 @@ Farside/
 ├── iOS/            SwiftUI app (iOS 18)
 │   ├── Farside.swift     app entry, pairing, scanner, colors
 │   ├── Macs.swift        the paired Macs: Keychain, migration, choice
-│   ├── MacSwitcher.swift the Mac menu and the Macs screen
+│   ├── MacSwitcher.swift the Mac menu, the Macs screen, one Mac's connection
+│   ├── Reach.swift       how each Mac is reached: network, rules, status, tries
 │   ├── Chats.swift       session list, conversation, composer, model picker
 │   ├── Extras.swift      outputs, links, routines, memory search
 │   ├── AppUpdates.swift  the Farside App screen: signing, updates

@@ -20,6 +20,7 @@
 		BD05ECF3611559904B770880 /* Chats.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD4CD823853AD4685D794B4 /* Chats.swift */; };
 		CBAF2A47349EAE96564B3CFE /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AFFC3A438B8559FC962F631 /* API.swift */; };
 		D9053640383BF354833EDFD7 /* AppUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A7A6BFB91833220B1EB782 /* AppUpdate.swift */; };
+		E42866077464B70EF9CEDA97 /* Reach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3957FEF61D2047B4DCDB24 /* Reach.swift */; };
 		E91ED79A27F59CD8B757CF29 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6B6459B2EB162D20B403F714 /* Assets.xcassets */; };
 		EABFD809D91BD04DB8341456 /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5620B5EA0A44251338FA69D /* Markdown.swift */; };
 /* End PBXBuildFile section */
@@ -34,6 +35,7 @@
 		2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		68DC9B793AE5444718D81094 /* MacTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTabs.swift; sourceTree = "<group>"; };
 		6B6459B2EB162D20B403F714 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		6E3957FEF61D2047B4DCDB24 /* Reach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reach.swift; sourceTree = "<group>"; };
 		7AFFC3A438B8559FC962F631 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		84CB3EB5D865167E32E44868 /* Farside.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Farside.swift; sourceTree = "<group>"; };
 		B43F8351A9855E91863C60B3 /* LiveTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTabs.swift; sourceTree = "<group>"; };
@@ -62,6 +64,7 @@
 				68DC9B793AE5444718D81094 /* MacTabs.swift */,
 				E5620B5EA0A44251338FA69D /* Markdown.swift */,
 				1A65480E569ED1071532475C /* PhoneResign.swift */,
+				6E3957FEF61D2047B4DCDB24 /* Reach.swift */,
 				2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */,
 				CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */,
 			);
@@ -189,6 +192,7 @@
 				6C98F03E73732DF4112D8F47 /* Macs.swift in Sources */,
 				EABFD809D91BD04DB8341456 /* Markdown.swift in Sources */,
 				64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */,
+				E42866077464B70EF9CEDA97 /* Reach.swift in Sources */,
 				812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */,
 				3E5A08799C57A6CC2993027E /* SessionPhotos.swift in Sources */,
 			);
