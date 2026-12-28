@@ -68,8 +68,11 @@ export const wanted = file => !!configuration(file) && existsSync(file) && load(
 /// Always the installed watcher, next to pairing.json, also when a command calls this from the source folder.
 export function syncWatcher(file, jobs = agent, fresh = false) {
   // Stopped under the lock, so a device that turns alerts on at that moment comes before, and keeps it, or after, and starts it.
-  if (existsSync(file)) update(file, state => {
-    if (!configuration(file) || !state.devices.some(d => d.push)) { jobs.stop(); rmSync(files(file).state, { force:true }); }
+  // What it kept goes first: when the watcher itself asks, stopping ends it right there. And again after, if it still wrote.
+  const stop = () => { const kept = files(file).state; rmSync(kept, { force:true }); jobs.stop(); rmSync(kept, { force:true }); };
+  if (!existsSync(file)) stop();
+  else update(file, state => {
+    if (!configuration(file) || !state.devices.some(d => d.push)) stop();
     return false;
   });
   if (wanted(file) && (fresh || !jobs.installed())) return jobs.start(files(file).program, join(dirname(file), 'watch.mjs'));

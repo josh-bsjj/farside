@@ -229,6 +229,7 @@ export async function run(file, { apns, account = accountKey, rootOf = id => joi
   const place = join(dirname(file), 'push-state.json');
   let state, saved, asked = 0, retry = 0, root, again = {}, alive = 0;
   try { state = JSON.parse(readFileSync(place, 'utf8')); } catch { /* the first time */ }
+  delete state?.refused; // it starts again after a new key too: that one gets its own try
   const shut = () => { again.db?.close(); again = {}; };
   try { for (let i = 0; i < rounds; i++) {
     if (i) await wait(EVERY);

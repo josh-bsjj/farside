@@ -357,6 +357,8 @@ test('the watcher runs only while it is wanted, waits out trouble, and stops for
   assert.deepEqual([state().problem, JSON.stringify(state()).includes('SECRET')], ['aside', false]);
   // Aside is back: nothing left to say. While it was away it wasn't asked at every look.
   await go(1); assert.equal(state().problem, undefined);
+  // Started again, as after a new key: an old refusal doesn't count.
+  writeFileSync(join(m.dir, 'push-state.json'), JSON.stringify({ ...state(), refused:{ x:Date.now() + 60_000 } })); await go(1); assert.equal(state().refused, undefined);
   let asked = 0; await go(5, { account:async () => { asked++; throw new Error(); } }); assert.equal(asked, 1);
   await go(1);
   // Someone else signed in to Aside.
@@ -471,13 +473,23 @@ test('the watcher that starts is the installed one, whoever starts it, and it en
     const child = spawn(process.execPath, [join(m.dir, 'watch.mjs'), '3'], { env:{ HOME:m.dir }, stdio:['ignore', 'pipe', 'pipe', 'pipe'] });
     let out = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
     child.stdio[3].on('error', () => {}); child.stdio[3].end(PEM);
-    const late = setTimeout(() => child.kill(), 2500); t.after(() => child.kill());
+    const late = setTimeout(() => child.kill(), 5000); t.after(() => child.kill());
     child.on('close', (code, signal) => { clearTimeout(late); done([code ?? signal, out]); });
   });
   assert.deepEqual(await go(), ['SIGTERM', ''], 'it goes on while a device wants alerts');
   assert.equal(JSON.parse(readFileSync(join(m.dir, 'push-state.json'), 'utf8')).problem, 'aside', 'it runs: there is no Aside in this home');
   unsubscribe(m.file, id, j);
   assert.deepEqual(await go(), [0, '']);
+  // A device turns alerts on just as it ends. The lock holds it at its last step; its login agent is still there.
+  mkdirSync(join(m.dir, 'Library/LaunchAgents'), { recursive:true }); writeFileSync(join(m.dir, 'Library/LaunchAgents/local.sidecar.chat.push.plist'), '');
+  const lock = openSync(m.file + '.lock', constants.O_RDWR | constants.O_NONBLOCK | 0x20), end = go();
+  await new Promise(done => setTimeout(done, 1500));
+  const s = JSON.parse(readFileSync(m.file, 'utf8')); s.devices[0].push = {}; writeFileSync(m.file, JSON.stringify(s)); closeSync(lock);
+  assert.deepEqual(await end, [1, ''], 'not a clean end, so launchd starts it again');
+  // No pairing at all: nothing is left behind.
+  writeFileSync(join(m.dir, 'push-state.json'), '{}'); j.on = true; j.stop = () => { assert.ok(!existsSync(join(m.dir, 'push-state.json')), 'gone before it stops itself'); j.on = false; };
+  rmSync(m.file); syncWatcher(m.file, j);
+  assert.deepEqual([j.on, existsSync(join(m.dir, 'push-state.json'))], [false, false]);
 });
 
 test('trouble with one build or one device is not the others\' trouble', async t => {
