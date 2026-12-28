@@ -170,7 +170,7 @@ Pair an iPhone and an iPad (up to 8 devices) with the same Mac: run `Pair.comman
 
 - Only one device at a time can watch live video. Another one can start when the first closes it.
 - **Update from Mac** and auto-renew install Farside on the one iPhone chosen in `AutoRenew.command`, whichever device asks.
-- The first change after an update from an older helper keeps its pairing file as `pairing.json.single`, until that device is removed. To go back to the older helper, put it back as `pairing.json` before you run that version's `Update.command`. An older helper knows only that one iPhone.
+- The first change after an update from an older helper keeps its pairing file as `pairing.json.single`, until that device is removed or your pairings move to another Aside account. Its key for Connect from Anywhere goes when you turn that off or on again. To go back to the older helper, put it back as `pairing.json` before you run that version's `Update.command`. An older helper knows only that one iPhone.
 
 ### Connect from Anywhere
 
