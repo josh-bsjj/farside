@@ -6,7 +6,7 @@ final class Memory: Secrets {
     var items: [String: Data] = [:]
     func read(_ account: String) throws -> Data? { items[account] }
     func write(_ account: String, _ data: Data) throws { items[account] = data }
-    func delete(_ account: String) { items[account] = nil }
+    func delete(_ account: String) -> Bool { items[account] = nil; return true }
     func accounts() throws -> [String] { Array(items.keys) }
 }
 
@@ -53,7 +53,7 @@ final class Memory: Secrets {
         try macs.add(a); try macs.add(b)
         // The Macs' side.
         final class World: @unchecked Sendable {
-            var on: [String: PushWish] = [:], log: [String] = [], away = Set<String>(), old = Set<String>(), slow = false, registered = 0, unregistered = 0, configured = true, problem: String?, environments = ["sandbox"]
+            var on: [String: PushWish] = [:], log: [String] = [], away = Set<String>(), old = Set<String>(), slow = false, registered = 0, unregistered = 0, configured = true, problem: String?, environments = ["sandbox"], rulesAtOff: RouteRules?, no = false
             func answer(_ api: API) throws -> PushInfo {
                 if away.contains(api.pin) { throw ConnectionError("away", .unreachable) }
                 if old.contains(api.pin) { var e = ConnectionError("This chat is no longer available."); e.isAnswer = true; throw e }
@@ -63,8 +63,8 @@ final class Memory: Secrets {
         let w = World()
         let ways = Push.Ways(environment: "sandbox", topic: "com.example.farside", register: { w.registered += 1 }, unregister: { w.unregistered += 1 },
             info: { try w.answer($0) },
-            set: { api, wish in w.log.append("set \(api.pin)"); if w.slow { try await Task.sleep(for: .milliseconds(80)) }; _ = try w.answer(api); w.on[api.pin] = wish; return try w.answer(api) },
-            off: { api in w.log.append("off \(api.pin)"); _ = try w.answer(api); w.on[api.pin] = nil; return try w.answer(api) },
+            set: { api, wish in w.log.append("set \(api.pin)"); if w.slow { try await Task.sleep(for: .milliseconds(80)) }; _ = try w.answer(api); if w.no { var e = ConnectionError("not set up for this build"); e.isAnswer = true; throw e }; w.on[api.pin] = wish; return try w.answer(api) },
+            off: { api in w.log.append("off \(api.pin)"); w.rulesAtOff = api.route.state.withLock { $0.rules }; _ = try w.answer(api); w.on[api.pin] = nil; return try w.answer(api) },
             test: { try w.answer($0) })
         let push = Push(macs: macs, ways: ways)
         func mac(_ id: String) -> PairedMac { macs.all.first { $0.id == id }! }
@@ -81,6 +81,14 @@ final class Memory: Secrets {
         check(w.on["aaaa"]?.events["routineDone"] == false && w.on["aaaa"]?.events["done"] == true, "the defaults")
         // Another token.
         push.got("t2"); try await settle(); check(w.on["aaaa"]?.token == "t2", "a new token is passed on")
+        // Another token while the Mac is away: it only knows the old one, so nothing is claimed, and it is told once it is back.
+        w.away = ["aaaa"]; push.got("t3"); try await settle()
+        check(w.on["aaaa"]?.token == "t2" && !push.covers("aaaa") && push.state(mac("aaaa")) == .waiting(on: true), "not covered with a token the Mac doesn't know")
+        w.away = []; await push.sync("aaaa"); check(w.on["aaaa"]?.token == "t3" && push.covers("aaaa"), "told when it is back")
+        // The same token again, as at most launches: still covered while the Mac is away.
+        w.away = ["aaaa"]; push.got("t3"); try await settle(); check(push.covers("aaaa"), "the same token is known"); w.away = []
+        // The Mac says no.
+        w.no = true; push.got("t3"); try await settle(); check(!push.covers("aaaa"), "refused: not covered"); w.no = false; await push.sync("aaaa"); check(push.covers("aaaa"), "and again")
         // B is away: the choice waits, and goes out once it is back.
         w.away = ["bbbb"]; push.turn("bbbb", on: true); try await settle()
         check(push.state(mac("bbbb")) == .waiting(on: true) && !push.covers("bbbb") && push.problem["bbbb"] == "away", "not claimed")
@@ -113,7 +121,10 @@ final class Memory: Secrets {
         let next = Push(macs: Macs(secrets: secrets, defaults: defaults, caches: folder), ways: ways); next.access = .allowed
         check(next.token == nil && next.covers("aaaa"), "covered from the start"); w.registered = 0; next.start(); check(w.registered == 1, "and asks Apple again")
         // Removing a Mac tells it.
-        let gone = mac("aaaa"); macs.remove("aaaa"); push.leave(gone); try await settle(); check(w.on["aaaa"] == nil && w.unregistered > 0, "the last one: this device stops too")
+        let strict = RouteRules(local: false, anywhere: false); macs.allow("aaaa", strict)
+        let gone = mac("aaaa"); macs.remove("aaaa"); push.leave(gone); try await settle()
+        check(w.rulesAtOff == strict, "by the ways you allowed for it")
+        check(w.on["aaaa"] == nil && w.unregistered > 0, "the last one: this device stops too")
         // The default build.
         var bare = ways; bare.environment = nil
         let plain = Push(macs: macs, ways: bare); plain.access = .allowed; w.log = []; w.registered = 0
