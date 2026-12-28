@@ -79,6 +79,17 @@ export function add(state, access, name, phone) {
   return old;
 }
 
+/// The kept older file without its key for Connect from anywhere, which has ended or has another one now. The rest of it still
+/// takes you back to the older helper. `all`: the whole file, when it belongs to another account.
+export function trimOlder(file, all = false) {
+  if (all) return rmSync(older(file), { force:true });
+  let state;
+  try { state = JSON.parse(readFileSync(older(file), 'utf8')); } catch { return; } // none
+  if (!state.remote) return;
+  delete state.remote;
+  save(older(file), state);
+}
+
 /// Signs one device out. Its token stops working at the next request. Returns it, or undefined when there is none.
 export function remove(file, id) {
   let gone;

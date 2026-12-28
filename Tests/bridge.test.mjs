@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import {X509Certificate, randomUUID} from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { serve, kind, identity, invite, revoke } from '../Mac/bridge.mjs';
-import { load, normal, remove } from '../Mac/devices.mjs';
+import { load, normal, remove, update } from '../Mac/devices.mjs';
 import { sync, turnOff, turnOn } from '../Mac/remote.mjs';
 import { changes, connect, Problem } from '../Mac/aside.mjs';
 import { running, start, stop } from '../Mac/video.mjs';
@@ -924,6 +924,39 @@ function caller(server, pem) {
     });
   });
 }
+
+test('the kept older file loses its key when that way in ends, and goes with its account', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-older-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), kept = () => JSON.parse(readFileSync(file + '.single','utf8')), fake = fakeJobs();
+  const old = {hosts:['10.0.0.2'],pin:'p',account:'me',access:'hash',seen:['n'],remote:{key:'ef'.repeat(32),id:'i',phone:'ab'.repeat(32)}};
+  writeFileSync(file, JSON.stringify(old)); writeFileSync(join(dir,'SidecarTunnel'),'');
+  sync(file, false, fake);
+  assert.deepEqual(kept(), old);
+  const {id} = load(file).devices[0], {remote, ...rest} = old;
+  turnOff(file, id, fake);
+  assert.deepEqual(kept(), rest, 'still the way back, without the key');
+  assert.equal(statSync(file + '.single').mode & 0o777, 0o600);
+  invite(file, ['10.0.0.2'], 'p', 'someone else');
+  assert.ok(!existsSync(file + '.single'), 'another account');
+});
+
+test('tidying up never takes the key or the job of a device that is just turning it on', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-tidy-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), [one, two] = ['1'.repeat(16), '2'.repeat(16)], fake = fakeJobs(), key = id => join(dir,'tunnels',id + '.json');
+  writeFileSync(file, JSON.stringify({devices:[{id:one,access:'a',seen:[]},{id:two,access:'b',seen:[]}]}));
+  mkdirSync(join(dir,'tunnels')); writeFileSync(key(two),'{}'); fake.jobs.set(`${LABEL}.${two}`, key(two)); // a leftover
+  // Another process turns it on for the first device while this one looks through the jobs.
+  const all = fake.all; let once = true;
+  fake.all = () => {
+    const seen = all();
+    if (once) { once = false; update(file, s => { s.devices[0].remote = {id:'m',phone:'p'}; writeFileSync(key(one),'{"access":"on"}'); }); fake.jobs.set(`${LABEL}.${one}`, key(one)); }
+    return seen;
+  };
+  sync(file, false, fake);
+  assert.deepEqual([existsSync(key(one)), fake.jobs.has(`${LABEL}.${one}`), existsSync(key(two)), fake.jobs.has(`${LABEL}.${two}`)], [true, true, false, false]);
+});
 
 test('several devices stay paired, each with its own token, nonces and removal', async t => {
   const dir = mkdtempSync(join(tmpdir(),'sidecar-devices-'));
