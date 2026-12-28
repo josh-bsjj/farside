@@ -542,8 +542,7 @@ private final class ChatsStore {
 
     /// From a tapped notification. Whatever else is open, drafts included, stays underneath.
     func show(_ session: String) {
-        guard path.last != .chat(session) else { return }
-        path.append(.chat(session))
+        open(.chat(session))
     }
 
     // Per-chat detail state
