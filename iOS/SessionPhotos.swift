@@ -127,7 +127,7 @@ struct SessionPhoto: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Open attached photo")
                 .fullScreenCover(isPresented: $enlarged) {
-                    PhotoViewer(preview: preview) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }.makesWay()
+                    PhotoViewer(preview: preview) { try await PhotoFetchGate.shared.image(api, chatID: chatID, path: path) }
                 }
             } else if failed {
                 Button("Photo unavailable · Retry", systemImage: "arrow.clockwise") { failed = false; attempt += 1 }
@@ -200,6 +200,7 @@ private struct PhotoViewer: View {
             guard let data = try? await fetch(), !Task.isCancelled else { return }
             full = await Task.detached { try? PhotoCodec.decode(data, edge: 3072) }.value
         }
+        .makesWay()
     }
 }
 

@@ -62,6 +62,7 @@ struct MacTabs: View {
             }
         }
         .tint(ink).task { if tabs == nil { await load() } }
+        .makesWay()
         .fullScreenCover(item: $watched) { tab in
             LiveTabsViewer(live: LiveTabs([.init(id: tab.target ?? "", title: tab.title, url: tab.url, shortened: tab.shortened)]), running: true, api: api).makesWay()
         }
