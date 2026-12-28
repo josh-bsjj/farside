@@ -19,6 +19,7 @@
 		64B1841E78AF6A9480E731DE /* PhoneResign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A65480E569ED1071532475C /* PhoneResign.swift */; };
 		6C98F03E73732DF4112D8F47 /* Macs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F2C1E9716FE0C40E4A1DA5A /* Macs.swift */; };
 		812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */; };
+		9175B1B860E9A0A1ECFEF618 /* Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51476831394460993C4B06A9 /* Sidebar.swift */; };
 		960D2DAD396829A271F10FD6 /* MacTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DC9B793AE5444718D81094 /* MacTabs.swift */; };
 		9BE80BD7BC5AA751DB0E52E1 /* MacSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10B17C44B52D275A08D6BB31 /* MacSwitcher.swift */; };
 		B278858EC7D4E9EA3533A2C1 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA9C01F3C2B6D0F88CCB70E9 /* Push.swift */; };
@@ -40,6 +41,7 @@
 		1F2C1E9716FE0C40E4A1DA5A /* Macs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Macs.swift; sourceTree = "<group>"; };
 		2D0E2DA878ADD770419674E7 /* Farside.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Farside.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
+		51476831394460993C4B06A9 /* Sidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sidebar.swift; sourceTree = "<group>"; };
 		68DC9B793AE5444718D81094 /* MacTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTabs.swift; sourceTree = "<group>"; };
 		6B6459B2EB162D20B403F714 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6E3957FEF61D2047B4DCDB24 /* Reach.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reach.swift; sourceTree = "<group>"; };
@@ -87,6 +89,7 @@
 				2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */,
 				BE8055ADE3E3E908E888BA06 /* Schedule.swift */,
 				CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */,
+				51476831394460993C4B06A9 /* Sidebar.swift */,
 			);
 			path = iOS;
 			sourceTree = "<group>";
@@ -221,6 +224,7 @@
 				812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */,
 				1529BFD01B7BC6D04AC95951 /* Schedule.swift in Sources */,
 				3E5A08799C57A6CC2993027E /* SessionPhotos.swift in Sources */,
+				9175B1B860E9A0A1ECFEF618 /* Sidebar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
