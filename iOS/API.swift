@@ -643,9 +643,9 @@ private actor Samples {
                       updatedAt: Date.now.addingTimeInterval(-87000).ISO8601Format(), temporary: true,
                       preview: .init(role: "user", text: "Find a café near the station"))]
     var messages = ["four": [Message(role: "assistant", text: "There are three cafés within a five-minute walk.")],
-                    "drafts": [Message(role: "user", text: "Draft a booking inquiry, a text and a post about Kyoto."),
+                    "drafts": [Message(role: "user", text: "Draft a booking inquiry, a text, a post and a calendar invite for Kyoto."),
                                Message(role: "assistant", text: #"""
-                               Three drafts for review:
+                               Four drafts for review:
 
                                ```gmail-draft
                                {"to":["stay@example.org"],"subject":"Kyoto weekend","body":"Hello,\n\nDo you have a room for two on Saturday?"}
@@ -655,6 +655,10 @@ private actor Samples {
                                ```
                                ```x-tweet-draft
                                {"profile":{"authorName":"Alex","handle":"alex"},"body":"Kyoto at sunrise. Which temple should I visit first?"}
+                               ```
+
+                               ```calendar-event-draft
+                               {"title":"Kyoto station meetup","time":"Sat, Apr 10, 8:30 AM JST","calendarName":"Travel","location":"North entrance","attendees":[{"name":"Alex","email":"alex@example.org"},{"name":"Sam","email":"sam@example.org"}],"draft":"Meet by the ticket machines.","reminder":"15 minutes before"}
                                ```
 
                                Nothing has been sent.
