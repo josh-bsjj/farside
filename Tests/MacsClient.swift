@@ -282,6 +282,15 @@ final class Memory: Secrets {
         // Live video goes to where videoStart reached its own Mac.
         check(a.route.state.withLock { $0.base?.port } == a.port && b.route.state.withLock { $0.base?.port } == b.port, "routes are separate")
 
+        // A slow request that began on the old network and ends after the change: it doesn't bring the old address back.
+        async let late = b.act("new", id: nil, prompt: "slow late", model: nil)
+        try await Task.sleep(for: .milliseconds(400))
+        b.route.networkChanged()
+        _ = try await late
+        check(b.route.state.withLock { $0.base == nil && $0.found == nil && !$0.tunnelled }, "an answer from before a change of network writes nothing back")
+        _ = try await b.sessions()
+        check(b.route.state.withLock { $0.base?.port } == b.port, "and the next one does")
+
         // Your rules, with loopback as Wi-Fi, a VPN, or something unknown.
         let heard = OSAllocatedUnfairLock<[MacStatus]>(initialState: [])
         Route.report = { mac, status, _ in if mac == a.pin { heard.withLock { $0.append(status) } } }
