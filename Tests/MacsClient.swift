@@ -20,6 +20,7 @@ final class Memory: Secrets {
     @MainActor static func main() async throws {
         try storage()
         try leftovers()
+        notices()
         ways()
         try await watching()
         let lines = [readLine()!, readLine()!]
@@ -157,6 +158,12 @@ final class Memory: Secrets {
         // A leftover that can't be deleted yet is tried again, and the Mac stays.
         try legacy(); secrets.failDeletes = true; _ = open(); secrets.failDeletes = false
         check(open().all.count == 1 && secrets.items["paired-mac"] == nil && open().unsaved == nil, "the next launch finishes the move")
+    }
+
+    // Delivered notices carry session titles and replies: a removed Mac's go with it, and only its own.
+    static func notices() {
+        let shown: [(id: String, mac: String?)] = [("1", "a"), ("2", "b"), ("3", "a"), ("4", nil)]
+        check(Macs.notices(of: "a", in: shown) == ["1", "3"] && Macs.notices(of: "c", in: shown).isEmpty, "only that Mac's notices")
     }
 
     // Which network carries a connection, from made-up interfaces.

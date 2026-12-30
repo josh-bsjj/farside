@@ -212,6 +212,9 @@ struct Tap: Equatable, Sendable { let mac, session: String }
         keep(mac, chosen ? "The new name" : nil)
     }
 
+    /// Which delivered notices came from this Mac: they hold session titles and replies, so they go with it.
+    nonisolated static func notices(of mac: String, in delivered: [(id: String, mac: String?)]) -> [String] { delivered.filter { $0.mac == mac }.map(\.id) }
+
     /// Forgets one Mac and everything kept for it. The others aren't touched.
     func remove(_ id: String) {
         var gone = [Self.account(id), Self.remoteAccount(id)].map(secrets.delete) // both, whatever the first one says
