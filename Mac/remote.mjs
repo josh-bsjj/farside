@@ -5,8 +5,8 @@
 // Mac: the device still checks the helper's certificate, and the helper still wants the device's access token.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Problem } from './aside.mjs';
 import { load, trimOlder, update } from './devices.mjs';
@@ -14,7 +14,9 @@ import { load, trimOlder, update } from './devices.mjs';
 const single = 'local.sidecar.chat.remote', domain = 'gui/' + process.getuid(); // the one tunnel of an older helper
 const agents = join(homedir(), 'Library/LaunchAgents');
 const label = device => `${single}.${device}`, plist = name => join(agents, name + '.plist');
-const launchctl = (...args) => spawnSync('/bin/launchctl', args, { stdio:'ignore', timeout:5000 }).status === 0;
+const launchctl = (...args) => spawnSync(process.env.FARSIDE_LAUNCHCTL || '/bin/launchctl', args, { stdio:'ignore', timeout:5000 }).status === 0;
+// launchctl ignores HOME, so a script run with another HOME would still start, restart and stop the account's real agents.
+const real = () => { try { return realpathSync(homedir()) === realpathSync(userInfo().homedir); } catch { return false; } };
 const isID = device => /^[0-9a-f]{16}$/.test(device);
 const folder = file => join(dirname(file), 'tunnels'), keys = (file, device) => join(folder(file), device + '.json');
 
@@ -26,6 +28,7 @@ function write(path, text) {
 // launchd's side of it, which tests replace: they must never touch the real login agents.
 export const agent = {
   start(name, tunnel, config) {
+    if (!real()) return false;
     mkdirSync(agents, { recursive:true });
     // A clean exit means "off": launchd starts it again only after a crash, or when it asks for a fresh start.
     const job = { Label:name, ProgramArguments:[tunnel, config], RunAtLoad:true, KeepAlive:{ SuccessfulExit:false },
@@ -34,9 +37,9 @@ export const agent = {
     launchctl('bootout', `${domain}/${name}`);
     return launchctl('bootstrap', domain, plist(name));
   },
-  restart: name => launchctl('kickstart', '-k', `${domain}/${name}`) || launchctl('bootstrap', domain, plist(name)),
+  restart: name => real() && (launchctl('kickstart', '-k', `${domain}/${name}`) || launchctl('bootstrap', domain, plist(name))),
   stop(name) {
-    if (!existsSync(plist(name))) return;
+    if (!real() || !existsSync(plist(name))) return;
     launchctl('bootout', `${domain}/${name}`);
     rmSync(plist(name), { force:true });
   },
