@@ -574,7 +574,7 @@ struct API: Codable, Hashable, Sendable {
                         if status == 401 { throw ConnectionError.signedOut }
                         guard status == 204 else { return nil }
                         let way = host == nil ? Transport.anywhere : Interface.transport(from: trace.local, Interface.current())
-                        // Not over a way you shut out, or one that can't be told while something is: nothing of yours is sent.
+                        // Not over a way you shut out, or one that can't be told while something is: nothing more is sent. The probe above went first, inside the pinned connection, as the way is only known once it answered.
                         guard rules.allows(way) else { return nil }
                         if host != nil { direct.withLock { $0 = true } }
                         ways.withLock { $0[url] = way }
