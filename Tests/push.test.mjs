@@ -302,6 +302,14 @@ test('a phone sets only its own, for the builds this Mac is set up for, and a Ma
   assert.equal(info(m.file, id).problem, 'schema');
 });
 
+test('a start that failed leaves nothing behind, so the next try starts again', t => {
+  const m = mac(t), id = m.id('phone'), j = { on:false, starts:0, ok:false, start:() => { j.on = true; j.starts++; return j.ok; }, stop:() => { j.on = false; }, installed:() => j.on };
+  assert.throws(() => subscribe(m.file, id, wish(), j), /didn’t start/);
+  assert.equal(j.on, false, 'the plist of a job that never ran is taken away');
+  j.ok = true; assert.equal(subscribe(m.file, id, wish(), j).on, true);
+  assert.deepEqual([j.starts, j.on], [2, true], 'asked again, and now it runs');
+});
+
 test('over the helper: signed in, one device each, with a nonce, and a tapped alert finds only an open session', async t => {
   const m = mac(t, []), pem = identity(['127.0.0.1']), j = jobs(), hosts = ['127.0.0.1'];
   const { request } = await import('node:https');

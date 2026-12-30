@@ -75,7 +75,11 @@ export function syncWatcher(file, jobs = agent, fresh = false) {
     if (!configuration(file) || !state.devices.some(d => d.push)) stop();
     return false;
   });
-  if (wanted(file) && (fresh || !jobs.installed())) return jobs.start(files(file).program, join(dirname(file), 'watch.mjs'));
+  if (wanted(file) && (fresh || !jobs.installed())) {
+    if (jobs.start(files(file).program, join(dirname(file), 'watch.mjs'))) return true;
+    jobs.stop(); // a plist without a running job would make the next try think it runs
+    return false;
+  }
   return true;
 }
 
