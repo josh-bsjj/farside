@@ -20,7 +20,7 @@ test('one device, two Macs: migration in place, and nothing of one ever reaches 
     const bridge = await serve(pem, [{ host:hosts[0], port:0 }], file, async ({ action, prompt }) => {
       got[name].push(prompt ?? action);
       if (action === 'sessions') return [{ id:'same-id', title:name, status:'idle', updatedAt:'2026-09-01T00:00:00Z' }];
-      if (prompt === 'slow') await new Promise(r => setTimeout(r, 1500));
+      if (/^slow/.test(prompt ?? '')) await new Promise(r => setTimeout(r, 1500));
       if (prompt === 'lost') bridge.servers[0].closeAllConnections();
       return { id:'same-id', answer:`${name}: ${prompt}` };
     }, 60_000);
