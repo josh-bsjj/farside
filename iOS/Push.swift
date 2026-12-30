@@ -67,9 +67,9 @@ struct PushAlert: Equatable, Sendable {
     private static func isHex(_ s: String) -> Bool { s.count == 32 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
 
     func mac(in macs: [PairedMac]) -> PairedMac? { macs.first { $0.push?.route == route } }
-    /// Quiet only while you look at that very session on that Mac.
-    func isInView(macs: [PairedMac], shown mac: String?, session: String?) -> Bool {
-        guard let conversation, let session, let from = self.mac(in: macs), from.id == mac else { return false }
+    /// Quiet only while you look at that very session on that Mac. An open session behind another tab is not looked at.
+    func isInView(macs: [PairedMac], shown mac: String?, session: String?, onSessions: Bool = true) -> Bool {
+        guard onSessions, let conversation, let session, let from = self.mac(in: macs), from.id == mac else { return false }
         return from.push?.conversation(session) == conversation
     }
 }

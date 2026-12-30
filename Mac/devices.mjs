@@ -91,6 +91,12 @@ export function trimOlder(file, device) {
   save(older(file), state);
 }
 
+/// The kept older file, when it is about the device with this access hash, which has just been replaced: it would bring the
+/// replaced token back.
+export function dropOlder(file, access) {
+  try { if (JSON.parse(readFileSync(older(file), 'utf8')).access === access) rmSync(older(file), { force:true }); } catch { /* none */ }
+}
+
 /// Signs one device out. Its token stops working at the next request. Returns it, or undefined when there is none.
 export function remove(file, id) {
   let gone;

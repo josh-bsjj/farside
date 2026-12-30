@@ -7,9 +7,9 @@
 // `conversation`, an HMAC of the session's ID with `secret`: only that app, or this Mac when it asks, can tell what they mean.
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:http2';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Problem } from './aside.mjs';
 import { load, update } from './devices.mjs';
@@ -43,9 +43,13 @@ export function configuration(file) {
 // launchd's side, which tests replace.
 const label = 'local.sidecar.chat.push', domain = 'gui/' + process.getuid();
 const plist = join(homedir(), 'Library/LaunchAgents', label + '.plist');
-const launchctl = (...args) => spawnSync('/bin/launchctl', args, { stdio:'ignore', timeout:5000 }).status === 0;
+const LAUNCHCTL = process.env.FARSIDE_LAUNCHCTL || '/bin/launchctl'; // the tests point this at a stand-in
+const launchctl = (...args) => spawnSync(LAUNCHCTL, args, { stdio:'ignore', timeout:5000 }).status === 0;
+// launchctl ignores HOME, so a process with another HOME (a test, a stray environment) would still reach the real job.
+const ownHome = () => { try { return realpathSync(homedir()) === realpathSync(userInfo().homedir); } catch { return false; } };
 export const agent = {
   start(program, script) {
+    if (!ownHome()) return false;
     mkdirSync(dirname(plist), { recursive:true });
     const node = process.argv0.startsWith('/') ? process.argv0 : process.execPath;
     const job = { Label:label, ProgramArguments:[program, 'run', node, script], RunAtLoad:true, KeepAlive:{ SuccessfulExit:false }, ThrottleInterval:30,
@@ -55,6 +59,7 @@ export const agent = {
     return launchctl('bootstrap', domain, plist);
   },
   stop() {
+    if (!ownHome()) return;
     if (!existsSync(plist)) return;
     rmSync(plist, { force:true }); // first: the watcher may be the one asking, and the next line ends it
     launchctl('bootout', `${domain}/${label}`);
@@ -75,7 +80,11 @@ export function syncWatcher(file, jobs = agent, fresh = false) {
     if (!configuration(file) || !state.devices.some(d => d.push)) stop();
     return false;
   });
-  if (wanted(file) && (fresh || !jobs.installed())) return jobs.start(files(file).program, join(dirname(file), 'watch.mjs'));
+  if (wanted(file) && (fresh || !jobs.installed())) {
+    if (jobs.start(files(file).program, join(dirname(file), 'watch.mjs'))) return true;
+    jobs.stop(); // a plist without a running job would make the next try think it runs
+    return false;
+  }
   return true;
 }
 
@@ -109,7 +118,7 @@ export function subscribe(file, device, wish, jobs = agent, now = Date.now()) {
     const old = me.push;
     // The same device and secret: it keeps what it was already told. `since`: nothing from before you turned it on.
     me.push = { token, topic, environment, route, secret, at:now, since:old?.secret === secret ? old.since : now,
-      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last }, ...old?.tested && { tested:old.tested } };
+      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last } };
   });
   if (saved === false) throw new Problem('This device is no longer paired with your Mac.');
   if (!syncWatcher(file, jobs)) throw new Problem('macOS didn’t start the alerts on your Mac. Try again.');
@@ -126,8 +135,8 @@ export function askTest(file, device, now = Date.now()) {
   const asked = update(file, state => {
     const me = state.devices.find(d => d.id === device);
     if (!me?.push) return false;
-    if (now - (me.push.tested ?? 0) < 30_000) throw new Problem('A test just went out. Wait half a minute.');
-    me.push.tested = now; // stays after it was sent
+    if (now - (me.pushTested ?? 0) < 30_000) throw new Problem('A test just went out. Wait half a minute.');
+    me.pushTested = now; // on the device, not in `push`: turning alerts off and on, or a dead token, must not clear it
     me.push.test = { id:randomUUID(), at:now };
   });
   if (asked === false) throw new Problem('Turn alerts on for this Mac first.');

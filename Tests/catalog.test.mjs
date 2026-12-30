@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { archived, history, historyImage, links, listed, models, readableArchived, routines, search, sessionDetails, sessionFiles, stepDetail } from '../Mac/catalog.mjs';
+import { archived, history, historyImage, links, listed, models, openable, readableArchived, routines, search, sessionDetails, sessionFiles, stepDetail } from '../Mac/catalog.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'sidecar-catalog-'));
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));
@@ -812,4 +812,14 @@ test('listed gives the rows of `aside session list`: never private, archived or 
       createdAt: '2025-12-17T19:33:20.000Z', updatedAt: '2025-12-17T19:33:20.000Z', readAt: null, pinnedAt: '2025-12-17T19:33:21.000Z' }]);
   db.exec('ALTER TABLE sessions RENAME COLUMN archived_at TO hidden_at');
   assert.equal(listed(dir), undefined, 'Aside changed its table: ask its command instead');
+});
+
+test('openable gives only sessions that can alert: no private, archived, temporary or child ones, and routines even with a parent', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sidecar-openable-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(dir, 'state.db'));
+  db.exec(`CREATE TABLE sessions (id TEXT, trigger TEXT, incognito INT, ephemeral INT, archived_at INT, parent_id TEXT);
+    INSERT INTO sessions VALUES ('a','{"type":"user"}',0,0,NULL,NULL), ('run','{"type":"routine"}',0,0,NULL,'a'), ('secret',NULL,1,0,NULL,NULL), ('away',NULL,0,0,5,NULL),
+      ('temp',NULL,0,1,NULL,NULL), ('kid','{"type":"subagent"}',0,0,NULL,'a'), ('chat','{"type":"sidechat"}',0,0,NULL,'a')`);
+  assert.deepEqual(openable(dir).map(s => s.id).sort(), ['a', 'run']);
 });

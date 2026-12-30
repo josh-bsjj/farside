@@ -35,6 +35,13 @@ import Foundation
         let two = [Project(id: "p1", name: "Trips"), Project(id: "p2", name: "Trips")]
         check(ProjectList(two, sessions: []).upgraded(.project("name:Trips")) == .project("name:Trips"), "never a guess between two")
 
+        // The list is fetched again after a failure, or from a helper that was older, once sessions carry IDs. Not over and over before that.
+        let fresh = [chat("a", "Trips", "p1")], plain = [chat("a", "Trips"), chat("d")]
+        check(ProjectList.needsFetch(nil, failed: false, sessions: plain), "the first time")
+        check(!ProjectList.needsFetch(nil, failed: true, sessions: plain) && !ProjectList.needsFetch(nil, failed: true, sessions: []), "an older helper isn't asked again and again")
+        check(ProjectList.needsFetch(nil, failed: true, sessions: fresh), "after a failure or an older helper, sessions with an ID ask again")
+        check(!ProjectList.needsFetch(mac, failed: false, sessions: chats) && ProjectList.needsFetch(one, failed: false, sessions: chats), "a list that lacks a session's project, or has it under another name")
+
         // An older saved list or helper has no ID, and the choice survives being saved.
         let old = try JSONDecoder().decode(Chat.self, from: Data(#"{"id":"a","title":"A","status":"idle","updatedAt":"","project":"Trips"}"#.utf8))
         check(old.projectID == nil && old.projectKey == "name:Trips", "decodes without an ID")

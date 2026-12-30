@@ -10,7 +10,7 @@ import { accountKey, Problem } from './aside.mjs';
 import { identity, invite, kind, onlyTailscale, revoke } from './bridge.mjs';
 import { load, remove, update } from './devices.mjs';
 import { agent as pushAgent, configuration, syncWatcher, writePrivate } from './push.mjs';
-import { stopAll, sync } from './remote.mjs';
+import { agent, stopAll, sync } from './remote.mjs';
 
 process.umask(0o077);
 const label = 'local.sidecar.chat.mac';
@@ -62,7 +62,7 @@ async function choose(mode) {
 }
 
 function pair(hosts, pin, account) {
-  const invitation = invite(config, hosts, pin, account);
+  const invitation = invite(config, hosts, pin, account, undefined, agent);
   console.log('Scan the code with Farside on your iPhone or iPad. It expires in three minutes. Devices already paired stay paired.');
   run(join(import.meta.dirname, 'SidecarHost'), ['qr'], JSON.stringify(invitation));
 }
@@ -196,9 +196,12 @@ async function notifications(mode) {
     // Every device's registration goes too, so nothing starts again by itself after another setup.
     update(config, state => { for (const d of state.devices) delete d.push; });
     pushAgent.stop();
-    if (existsSync(program)) run(program,['remove']);
+    // The installed copy may be gone while the key is not: the one in the package removes it just the same.
+    const remover = [program, join(import.meta.dirname, 'SidecarPush')].find(existsSync);
+    if (remover) run(remover,['remove']);
     for (const f of [program, settings, join(dir, 'push-state.json')]) rmSync(f, {force:true});
-    console.log('Alerts are off for all devices, and the key is gone from this Mac’s Keychain. The key itself still works: revoke it at developer.apple.com if you no longer use it.');
+    console.log('Alerts are off for all devices,', remover ? 'and the key is gone from this Mac’s Keychain.' : 'but SidecarPush is missing, so the key may still be in this Mac’s Keychain: open Keychain Access and delete “local.sidecar.chat.push”.',
+      'The key itself still works: revoke it at developer.apple.com if you no longer use it.');
   };
   if (mode === 'off') return off();
   const now = configuration(config), term = createInterface({input:process.stdin, output:process.stdout});
