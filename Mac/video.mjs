@@ -10,7 +10,7 @@ import { filming } from './catalog.mjs';
 const CAP = 105_000; // Aside ends a script after 120 s
 const DONE = new Set(['closed', 'handed', 'failed']);
 const cameras = new Set();
-let live; // One phone, so one live view.
+let live; // One live view at a time, over all paired devices: Aside's tab can have only one camera.
 
 // The camera's program. The Mac writes tmp/ctl: "<number> film|pause|stop <ms between pictures>", and the number names the
 // picture, so one that began before a pause is never taken for a newer one. Only web pages, and never `clip` or a new page
@@ -141,11 +141,13 @@ function feed(camera, picture, at) {
 const encoder = longest => spawn(join(import.meta.dirname, 'SidecarVideo'), [longest], { stdio: ['pipe', 'pipe', 'ignore'] });
 
 // tab: {id, listed}, where listed means it isn't a session's, so the program looks for it among the open tabs first.
+// owner: the device that watches. While it does, another device gets no key: two would keep ending each other's view.
 // away: through Connect from Anywhere, whose relay passes about 60 KB a second. Returns the key for next().
-export function start(root, tab, away, launch, ready, encode = encoder) {
+export function start(root, tab, away, launch, ready, encode = encoder, owner) {
+  if (live && live.owner !== owner) return;
   const old = live, gap = away ? 250 : 125;
   const link = away ? 60 : 400; // KB a second, a first guess
-  const v = { key: randomUUID(), link, rate: link * 5, most: away ? 1000 : 3000, out: [], bytes: 0, again: 0, sent: 0, began: Date.now(), listed: tab.listed };
+  const v = { key: randomUUID(), owner, link, rate: link * 5, most: away ? 1000 : 3000, out: [], bytes: 0, again: 0, sent: 0, began: Date.now(), listed: tab.listed };
   live = v;
   clearTimeout(old?.idle);
   old?.encoder.stdin.end();
@@ -166,8 +168,8 @@ export function start(root, tab, away, launch, ready, encode = encoder) {
   return v.key;
 }
 
-export function stop(key) {
-  if (live?.key !== key) return;
+export function stop(key, owner = live?.owner) {
+  if (live?.key !== key || live.owner !== owner) return;
   clearTimeout(live.idle);
   live.camera.closing = true;
   live.encoder.stdin.end();
@@ -177,9 +179,9 @@ export function stop(key) {
 
 // What is ready, or what comes within 10 s. The phone asks again once it has it all, so that is also how fast the line is.
 // Call sent() when the reply has left.
-export async function next(key) {
+export async function next(key, owner = live?.owner) {
   const v = live;
-  if (v?.key !== key) return;
+  if (v?.key !== key || v.owner !== owner) return;
   clearTimeout(v.idle);
   const took = Date.now() - v.left;
   if (v.sent > 6000) {

@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,8 @@ import { connect as tlsConnect } from 'node:tls';
 import { createInterface } from 'node:readline/promises';
 import { accountKey, Problem } from './aside.mjs';
 import { identity, invite, kind, onlyTailscale, revoke } from './bridge.mjs';
-import { restart, save, turnOff } from './remote.mjs';
+import { load, remove, update } from './devices.mjs';
+import { agent, stopAll, sync } from './remote.mjs';
 
 process.umask(0o077);
 const label = 'local.sidecar.chat.mac';
@@ -44,7 +46,7 @@ async function choose(mode) {
     return [tail.ip, wifi];
   }
   if (!choices.length) throw new Problem('Connect Wi-Fi or Tailscale and retry.');
-  console.log('How will your iPhone reach this Mac? Tailscale works away from home.');
+  console.log('How will your iPhone or iPad reach this Mac? Tailscale works away from home.');
   console.log('With a Wi-Fi address chosen, Farside answers on every private network this Mac joins. With only Tailscale, it answers on Tailscale alone.');
   // Docker, VPNs and virtual machines add private addresses too, so name the Wi-Fi one.
   const wifi = spawnSync('/usr/sbin/networksetup',['-listallhardwareports'],{encoding:'utf8'}).stdout?.match(/Wi-Fi\nDevice: (\w+)/)?.[1];
@@ -59,8 +61,8 @@ async function choose(mode) {
 }
 
 function pair(hosts, pin, account) {
-  const invitation = invite(config, hosts, pin, account);
-  console.log('Scan the code with Farside on your iPhone. It expires in three minutes.');
+  const invitation = invite(config, hosts, pin, account, undefined, agent);
+  console.log('Scan the code with Farside on your iPhone or iPad. It expires in three minutes. Devices already paired stay paired.');
   run(join(import.meta.dirname, 'SidecarHost'), ['qr'], JSON.stringify(invitation));
 }
 
@@ -103,7 +105,7 @@ async function ensureListeners(hosts, pin) {
   const available = now.filter(ip => local.includes(ip));
   if (!available.length) throw new Problem('Connect Wi-Fi or Tailscale and retry.');
   if (now !== hosts) {
-    save(config, {...JSON.parse(readFileSync(config,'utf8')), hosts:now}); // keeps the pin, account and the phone's access
+    update(config, state => { state.hosts = now; }); // keeps the pin, account and every device's access
     console.log('Updated the Mac’s addresses:', now.join(', '));
   }
   const ready = async () => (await Promise.all(available.map(ip => reachable(ip, pin)))).every(Boolean);
@@ -116,7 +118,7 @@ async function ensureListeners(hosts, pin) {
 }
 
 // SidecarTunnel is missing when Rust isn't installed: everything but Connect from anywhere works without it.
-const resources = ['SidecarBrowse','SidecarVideo','catalog.mjs','aside.mjs','bridge.mjs','refresh.mjs','remote.mjs','video.mjs','SidecarTunnel']
+const resources = ['SidecarBrowse','SidecarVideo','catalog.mjs','devices.mjs','aside.mjs','refresh.mjs','remote.mjs','video.mjs','SidecarTunnel','bridge.mjs']
   .filter(name => name !== 'SidecarTunnel' || existsSync(join(import.meta.dirname, name)));
 
 async function install(mode) {
@@ -135,7 +137,7 @@ async function install(mode) {
       copyFileSync(join(import.meta.dirname,name),join(dir,name));
     run(host,['store'],pem);
     pem.fill(0);
-    save(config,{hosts,pin,account});
+    update(config, state => { Object.assign(state, {hosts,pin,account}); });
     writeFileSync(plist,xml,{flag:'wx',mode:0o600});
     run('/bin/launchctl',['bootstrap',domain,plist]);
     if (!loaded()) throw new Problem('macOS did not load the login agent.');
@@ -149,6 +151,41 @@ async function install(mode) {
   }
 }
 
+// The next request starts the helper again, with the new files. An old one would stay for as long as a phone keeps asking.
+// Only this home folder's: the label is the same for every copy of these files.
+function endHelper() {
+  const job = spawnSync('/bin/launchctl', ['print', service], {encoding:'utf8'});
+  if (job.status === 0 && job.stdout.includes(host + '\n')) spawnSync('/bin/launchctl', ['kill', 'SIGTERM', service], {stdio:'ignore'});
+}
+
+const single = () => !JSON.parse(readFileSync(config, 'utf8')).devices; // as an older helper wrote it
+const readable = () => { try { return !!load(config); } catch { return false; } };
+
+// Devices.command: lists the paired devices, and signs one out. The others keep their pairing.
+// `node Mac/setup.mjs devices <id>` removes that one without asking.
+async function devices(id) {
+  const all = load(config).devices;
+  if (!all.length) return console.log('No device is paired. Run Pair.command to pair one.');
+  let chosen = all.find(d => d.id === id);
+  if (id && !chosen) throw new Problem('No paired device has that ID. Nothing changed.');
+  if (!chosen) {
+    console.log('Paired with this Mac:');
+    all.forEach((d, i) => console.log(i + 1, d.name, '·', d.added ? 'paired ' + new Date(d.added).toLocaleString() : 'paired before this list existed',
+      ...d.remote ? ['· Connect from Anywhere'] : [], `· ${d.id}`));
+    const term = createInterface({input:process.stdin, output:process.stdout});
+    try {
+      const closed = once(term, 'close').then(() => ''); // Control-D
+      const answer = (await Promise.race([term.question('Number of the device to sign out (Enter changes nothing): '), closed])).trim();
+      if (!answer) return console.log('Nothing changed.');
+      chosen = /^[0-9]+$/.test(answer) ? all[Number(answer) - 1] : undefined;
+      if (!chosen) throw new Problem('No valid selection. Nothing changed.');
+    } finally { term.close(); }
+  }
+  if (!remove(config, chosen.id)) throw new Problem('That device was already signed out.');
+  sync(config);
+  console.log(`Signed out ${chosen.name}. The other devices stay paired.`);
+}
+
 async function main(action,mode) {
   if (action === 'install') return install(mode);
   if (action === 'autorenew') return (await import('./refresh.mjs')).install(join(import.meta.dirname, '..'));
@@ -157,12 +194,15 @@ async function main(action,mode) {
     // Stage complete files before replacing any. Keep the launch agent, TLS identity and pairing intact.
     for (const name of resources) copyFileSync(join(import.meta.dirname,name),join(dir,name + '.next'));
     for (const name of resources) renameSync(join(dir,name + '.next'),join(dir,name));
-    restart(); // Connect from anywhere, if it is on: use the new SidecarTunnel
+    endHelper();
+    // Connect from anywhere, where it is on: use the new SidecarTunnel. An older helper's pairing.json stays as it is here:
+    // the new helper takes it over when it starts (Mac/devices.mjs), so no old one still running ever meets the new shape.
+    if (readable() && !single()) sync(config, true);
     // Older installs listen only on the addresses chosen at install. Move them to the single listener, so the iPhone's
     // Personal Hotspot works too. Only a real launchd file with per-address listeners is rewritten.
     const agent = readFileSync(plist,'utf8');
     if (agent.includes('<key>SockNodeName</key>') && (!agent.includes('<string>0.0.0.0</string>') || !agent.includes('<key>Bonjour</key>'))) {
-      const {hosts} = JSON.parse(readFileSync(config,'utf8'));
+      const {hosts} = load(config);
       writeFileSync(plist,agentXML(hosts),{mode:0o600});
       if (loaded()) run('/bin/launchctl',['bootout',service]);
       run('/bin/launchctl',['bootstrap',domain,plist]);
@@ -173,22 +213,28 @@ async function main(action,mode) {
   }
   if (action === 'unpair') {
     if (!existsSync(config)) throw new Problem('No Farside installation found.');
-    const had = revoke(config);
-    turnOff(config); // Connect from anywhere was that phone's
-    return console.log(had ? 'Signed out the paired iPhone. Run Pair.command to pair again.' : 'No iPhone was paired.');
+    const count = load(config).devices.length;
+    revoke(config);
+    sync(config); // Connect from anywhere was theirs
+    return console.log(count ? `Signed out ${count === 1 ? 'the paired device' : `all ${count} paired devices`}. Run Pair.command to pair again.` : 'No device was paired.');
+  }
+  if (action === 'devices') {
+    if (!existsSync(config)) throw new Problem('No Farside installation found.');
+    return devices(mode);
   }
   if (action === 'pair' || action === 'repair') {
     if (!existsSync(config) || !existsSync(plist)) throw new Problem('Run Install.command first.');
-    const {hosts,pin} = JSON.parse(readFileSync(config,'utf8'));
+    const {hosts,pin} = load(config);
     const live = await ensureListeners(hosts,pin);
-    if (action === 'repair') return console.log('Farside is reachable. Existing pairing kept.');
+    if (action === 'repair') return console.log('Farside is reachable. Existing pairings kept.');
     const account = await accountKey();
     return pair(live,pin,account.identity);
   }
   if (action !== 'uninstall' || !(existsSync(dir) || existsSync(plist) || loaded())) throw new Problem('No Farside installation found.');
   if (loaded()) run('/bin/launchctl',['bootout',service]);
   (await import('./refresh.mjs')).uninstall(); // the auto-renew agent runs a script inside the folder removed below
-  if (existsSync(config)) turnOff(config); // so does Connect from anywhere
+  if (readable()) { revoke(config); sync(config); } // no token or key goes to the Trash
+  stopAll(); // the tunnels of Connect from anywhere
   const remover = existsSync(host) ? host : join(import.meta.dirname, 'SidecarHost');
   if (existsSync(remover)) run(remover,['remove']);
   const paths = [dir,plist].filter(p=>existsSync(p));

@@ -7,8 +7,9 @@ import { closeSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { accountKey, connect, Problem } from './aside.mjs';
+import { add, dropOlder, label, load, phoneID, removeAll, trimOlder, update } from './devices.mjs';
 import { request, status } from './refresh.mjs';
-import { save, turnOff, turnOn } from './remote.mjs';
+import { sync, turnOff, turnOn } from './remote.mjs';
 import { next, running, stop } from './video.mjs';
 
 export function kind(ip) {
@@ -33,22 +34,21 @@ export function identity(hosts = []) {
     ...(hosts.length ? ['-addext','subjectAltName=' + hosts.map(ip => 'IP:' + ip).join(',')] : [])], { stdio: ['ignore','pipe','ignore'] });
 }
 
-// Unpair.command, for a lost phone: its access and any open code stop working at the next request, and SidecarTunnel
-// ends its connection within seconds.
-export function revoke(file) {
-  const { access, seen, remote, ...state } = JSON.parse(readFileSync(file, 'utf8'));
-  save(file, { ...state, code:null, until:0 });
-  return !!access;
-}
+// Unpair.command: every device's access and any open code stop working at the next request. Devices.command removes one
+// (Mac/devices.mjs). setup.mjs then ends their SidecarTunnels.
+export const revoke = file => removeAll(file).length > 0;
 
-export function invite(file, hosts, pin, account, port = 47518) {
+export function invite(file, hosts, pin, account, port = 47518, jobs) {
   const code = token();
-  // A new code must not sign out the phone paired now: keep its access until /pair replaces it. Another Mac
-  // account drops it, so that phone never sees the new account's chats.
-  let old = {};
-  try { old = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first pairing */ }
-  const kept = old.account === account && old.access ? { access:old.access, seen:old.seen ?? [], remote:old.remote } : {};
-  save(file, { ...kept, hosts, pin, account, code:digest(code), until:Date.now() + 180000 });
+  // A new code signs nobody out: /pair adds a device to the ones here. Another Mac account drops them all, so they
+  // never see the new account's chats.
+  const dropped = update(file, state => {
+    const drop = state.account !== account;
+    if (drop) { state.devices = []; trimOlder(file); }
+    Object.assign(state, { hosts, pin, account, code:digest(code), until:Date.now() + 180000 });
+    return { drop }; // never a bare false: that writes nothing
+  });
+  if (dropped.drop && jobs) sync(file, false, jobs); // their tunnels and keys end now, not at some later command
   return { hosts, port, pin, code };
 }
 
@@ -75,7 +75,7 @@ export async function cloudSession(item = cloudUser, post = fetch) {
 // any Wi-Fi they share, or on the iPhone's Personal Hotspot, with no reinstall. A connection is kept only when it arrived
 // on a private address (home or office Wi-Fi, hotspot 172.20.10.x, Tailscale 100.64-127.x) or one approved at install.
 // Public addresses are dropped before TLS starts. On a shared network others can reach the port, but every request
-// still needs this phone's 256-bit access token, over TLS with the pinned certificate. If you approved only Tailscale
+// still needs a paired device's 256-bit access token, over TLS with the pinned certificate. If you approved only Tailscale
 // addresses, it answers on Tailscale alone: that is how to stay off the Wi-Fi you're on.
 const TAILSCALE = 'Tailscale / private VPN';
 export const onlyTailscale = hosts => hosts.length > 0 && hosts.every(ip => kind(ip) === TAILSCALE);
@@ -84,14 +84,15 @@ export function allowedLocal(address, hosts) {
   return isIPv4(ip) && (hosts.includes(ip) || (onlyTailscale(hosts) ? kind(ip) === TAILSCALE : !!kind(ip)));
 }
 
-// SidecarTunnel, on this Mac, passes on what the paired phone sent through iroh. Everything else in the helper stays the
-// same for it, except that pairing and turning it on need the phone on a private network, next to the Mac.
+// A SidecarTunnel, on this Mac, passes on what its one device sent through iroh. Everything else in the helper stays the
+// same for it, except that pairing and turning it on need the device on a private network, next to the Mac, and that only
+// a device with Connect from anywhere on may come in this way.
 const LOOPBACK = '127.0.0.1';
-const fromTunnel = (ip, { hosts, remote }) => !!remote && ip === LOOPBACK && !hosts?.includes(ip);
+const fromTunnel = (ip, { hosts, devices }) => ip === LOOPBACK && !hosts?.includes(ip) && !!devices?.some(d => d.remote);
 
 export async function serve(pem, sockets, file, perform, idle = 12000, remote = { on:turnOn, off:turnOff }) {
   let busy = 0, timer, closed = false;
-  const servers = [], peers = new Map();
+  const servers = [], peers = new Map(), working = new Map(); // connections by address, requests by device
   function close() {
     if (closed) return;
     closed = true;
@@ -122,22 +123,37 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
     if (req.method !== 'POST' || req.headers.origin ||
         req.headers['content-type'] !== 'application/json') return reply(400, {});
     // The phone's reachability probe skips the cap: a 429 there reads as "Can't reach the paired Mac" during a burst.
-    if (busy >= 8 && req.url !== '/ready') return reply(429, {});
+    if (busy >= 24 && req.url !== '/ready') return reply(429, {});
     clearTimeout(timer);
     busy++;
+    let device;
     try {
-      const state = JSON.parse(readFileSync(file, 'utf8'));
+      const state = load(file);
       const auth = req.headers.authorization;
       away = fromTunnel(req.socket.remoteAddress, state);
       const pairing = !away && Date.now() < state.until && valid(auth, state.code);
-      const authorized = valid(auth, state.access);
-      if (req.url === '/ready' && (pairing || authorized)) return reply(204, {});
+      const found = state.devices.find(d => valid(auth, d.access) && (!away || d.remote));
+      if (req.url === '/ready' && (pairing || found)) return reply(204, {});
       if (req.url === '/pair' && pairing) {
-        const access = token();
-        save(file, { ...state, code:null, access:digest(access), seen:[], remote:undefined }); // the old phone's
+        // The device's name and ID come in headers, so nothing waits between the check of the code and its use.
+        const access = token(), name = label(req.headers['x-farside-name']), phone = phoneID(req.headers['x-farside-device']);
+        const old = update(file, now => {
+          if (now.code !== state.code) return false; // used, or replaced, by another process
+          now.code = null;
+          return { device:add(now, access, name, phone) };
+        });
+        if (!old) return reply(401, {});
+        if (old.device) dropOlder(file, old.device.access); // the older helper's copy has its token
+        if (old.device?.remote) remote.off(file, old.device.id); // its old way in
         return reply(200, { access });
       }
-      if (req.url !== '/chat' || !authorized) return reply(401, {});
+      if (req.url !== '/chat' || !found) return reply(401, {});
+      // One device can't take every slot from the others.
+      if ((working.get(found.id) ?? 0) >= 8) return reply(429, {});
+      device = found.id;
+      working.set(device, (working.get(device) ?? 0) + 1);
+      // Removed, or paired again with another token, since the check above.
+      const paired = now => now.devices.find(d => d.id === found.id && d.access === found.access);
       const upload = req.headers['x-farside-photos'] === '1';
       const maxBody = upload ? 9 * 1024 * 1024 : 131072;
       let size = 0;
@@ -151,12 +167,20 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       const started = Date.now();
       const input = JSON.parse(Buffer.concat(parts).toString());
       if (!input || typeof input.action !== 'string' || upload !== ['photoNew','photoResume','photoFork'].includes(input.action)) return reply(400, {});
-      const current = JSON.parse(readFileSync(file, 'utf8'));
-      if (current.access !== state.access) return reply(401, {});
+      if (!paired(load(file))) return reply(401, {});
       if (!['sessions','history','image','models','savesChats','tabs','skills','appStatus','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
         if (typeof input.nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.nonce)) return reply(400, {});
-        if (current.seen.includes(input.nonce)) return reply(409, {});
-        save(file, { ...current, seen:[...current.seen.slice(-255), input.nonce] });
+        let refused;
+        update(file, now => {
+          const me = paired(now);
+          refused = !me ? 401 : me.seen.includes(input.nonce) ? 409 : undefined;
+          if (refused) return false;
+          me.seen = [...me.seen.slice(-255), input.nonce];
+          // A device paired before it could say who it is does so now.
+          const phone = phoneID(req.headers['x-farside-device']);
+          if (!me.phone && phone && !now.devices.some(d => d.phone === phone)) Object.assign(me, { phone, name:label(req.headers['x-farside-name']) });
+        });
+        if (refused) return reply(refused, {});
       }
       // The app's own signing and updates: no Aside call, so they work while Aside is closed.
       if (input.action === 'appStatus') return reply(200, status());
@@ -165,25 +189,32 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       if (input.action === 'remote') { // path: the phone's public key, or none to turn it off
         if (input.path == null) {
           // Through the tunnel, answer first: turning it off ends the tunnel this answer needs.
-          if (away) setTimeout(() => remote.off(file), 1000); else remote.off(file);
+          if (away) setTimeout(() => remote.off(file, device), 1000); else remote.off(file, device);
           return reply(200, { mac:null });
         }
         if (away) throw new Problem('Connect to the same Wi-Fi as your Mac first.');
-        return reply(200, remote.on(file, input.path));
+        return reply(200, remote.on(file, device, input.path));
       }
       if (input.action === 'videoNext') { // path: the key from videoStart. No Aside call: the phone asks several times a second.
-        res.once('close', () => { if (!res.writableFinished) stop(input.path); }); // the viewer closed
-        const video = await next(input.path);
+        res.once('close', () => { if (!res.writableFinished) stop(input.path, device); }); // the viewer closed
+        const video = await next(input.path, device);
         if (!video) throw new Problem('Live view stopped. Open it again.');
+        if (!paired(load(file))) { stop(input.path, device); return reply(401, {}); }
         res.once('finish', video.sent);
         res.writeHead(200, { 'Content-Type':'application/octet-stream', 'Cache-Control':'no-store', 'X-Farside-Video':video.state });
         return res.end(video.body);
       }
       const dispatch = perform ?? await connect(undefined, state.account);
-      reply(200, await dispatch(input, started, () => res.destroyed, away));
+      const answer = await dispatch(input, started, () => res.destroyed, away, device);
+      if (!paired(load(file))) return reply(401, {}); // removed while Aside worked on it
+      reply(200, answer);
     } catch (error) {
       reply(422, { error: error instanceof Problem ? error.message : 'Check Aside on your Mac.' });
-    } finally { busy--; onIdle(); }
+    } finally {
+      busy--;
+      if (device) { const n = working.get(device) - 1; if (n) working.set(device, n); else working.delete(device); }
+      onIdle();
+    }
   }
   try {
     for (const socket of sockets) {
@@ -191,14 +222,14 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
         handshakeTimeout:5000, headersTimeout:10000,
         // A 9 MB photo upload takes over two minutes through iroh's relay. The token is checked before the body is read.
         requestTimeout:300000 }, handle);
-      server.maxConnections = 24;
+      server.maxConnections = 64;
       server.on('connection', socket => {
         let state = {};
-        try { state = JSON.parse(readFileSync(file, 'utf8')); } catch { /* no state: refuse */ }
-        // Both ends: a router that forwards the port shows a public sender. One device gets at most 16 of the 24
-        // connections, so it can't take them all (the phone uses up to 6).
+        try { state = load(file); } catch { /* no state: refuse */ }
+        // Both ends: a router that forwards the port shows a public sender. One address gets at most 16 of the 64
+        // connections, so it can't take them all (a device uses up to 6, and each SidecarTunnel passes on up to 12).
         const from = socket.remoteAddress, open = peers.get(from) ?? 0;
-        if (open >= 16 || ![socket.localAddress, from].every(ip => allowedLocal(ip, state.hosts ?? []) || fromTunnel(ip, state))) return socket.destroy();
+        if (open >= (fromTunnel(from, state) ? 32 : 16) || ![socket.localAddress, from].every(ip => allowedLocal(ip, state.hosts ?? []) || fromTunnel(ip, state))) return socket.destroy();
         peers.set(from, open + 1);
         socket.once('close', () => { const n = peers.get(from) - 1; if (n) peers.set(from, n); else peers.delete(from); });
       });
@@ -217,5 +248,8 @@ if (process.argv[2] === 'serve' && import.meta.filename === realpathSync(process
   const pem = readFileSync(Number(source));
   closeSync(Number(source));
   accountKey().catch(() => {}); // the first request needs it: ask while the phone is still connecting
-  await serve(pem, listeners.map(fd => ({fd:Number(fd)})), join(import.meta.dirname,'pairing.json'));
+  const file = join(import.meta.dirname,'pairing.json');
+  // Taken over from an older helper: its one tunnel read its key from pairing.json. Now each device's has a file of its own.
+  try { if (load(file).devices.some(d => d.remote?.key)) sync(file); } catch { /* Wi-Fi works without it */ }
+  await serve(pem, listeners.map(fd => ({fd:Number(fd)})), file);
 }

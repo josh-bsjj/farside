@@ -5,7 +5,10 @@ import AVFoundation
 @main struct Farside: App {
     @State private var connection = Pairing.load()
     @Environment(\.scenePhase) private var phase
-    init() { Remote.prepare() }
+    init() {
+        Remote.prepare()
+        (ThisDevice.id, ThisDevice.name) = (DeviceID.load(), UIDevice.current.name)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -62,6 +65,22 @@ private enum Pairing {
     }
 }
 
+// This app's own random ID, on this device only. It stays when you disconnect, so pairing again replaces the old entry.
+private enum DeviceID {
+    static func load() -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: "local.sidecar.chat.phone", kSecAttrAccount as String: "device-id"]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data { return String(data: data, encoding: .utf8) }
+        guard status == errSecItemNotFound else { return nil } // locked, say: no ID this time, rather than a second one
+        let id = UUID().uuidString.lowercased()
+        let saved = SecItemAdd(query.merging([kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                              kSecValueData as String: Data(id.utf8)]) { $1 } as CFDictionary, nil)
+        return saved == errSecSuccess ? id : nil
+    }
+}
+
 private struct Welcome: View {
     @Binding var connection: API?
     @State private var scan = false
@@ -98,7 +117,7 @@ private struct Welcome: View {
                             guard DataScannerViewController.isSupported,
                                   await AVCaptureDevice.requestAccess(for: .video),
                                   DataScannerViewController.isAvailable else {
-                                error = "Scanning requires a supported iPhone and camera access in Settings."
+                                error = "Scanning requires camera access in Settings and a supported iPhone or iPad."
                                 return
                             }
                             scan = true
