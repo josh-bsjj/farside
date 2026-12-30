@@ -105,11 +105,11 @@ struct Welcome: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Horizon(height: min(365, max(225, proxy.size.height * 0.40)), fades: true)
-                        .padding(.horizontal, -26)
+                        .padding(.horizontal, -26 - max(0, (proxy.size.width - 620) / 2)) // edge to edge on an iPad too
                     VStack(alignment: .leading, spacing: -2) {
                         Text("Aside on your Mac.")
                             .font(.largeTitle.weight(.medium)).tracking(-1.6)
-                        Text("In your pocket.")
+                        Text(UIDevice.current.userInterfaceIdiom == .pad ? "In your hands." : "In your pocket.")
                             .font(.custom("Baskerville-Italic", size: 41, relativeTo: .largeTitle)).tracking(-1.6)
                             .foregroundStyle(Color.glint)
                     }
@@ -153,7 +153,8 @@ struct Welcome: View {
                         .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
                 .padding(.horizontal, 26)
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .topLeading)
+                .frame(maxWidth: 620, minHeight: proxy.size.height, alignment: .topLeading)
+                .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
         }

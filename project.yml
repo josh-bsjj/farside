@@ -26,6 +26,9 @@ targets:
           - CFBundleURLName: local.sidecar.chat.phone
             CFBundleURLSchemes: [farside]
         LSApplicationQueriesSchemes: [localdevvpn]
+        # One window: two would each keep the sessions, drafts and saved list on their own, and overwrite each other's.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
         # Finds the Mac on any shared Wi-Fi or the Personal Hotspot: launchd advertises it (Mac/setup.mjs).
         NSBonjourServices: [_farside._tcp]
         # iOS 17+ refuses the helper's self-signed certificate on Tailscale addresses (not on Wi-Fi ones) unless the app
@@ -40,11 +43,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: farside.$(DEVELOPMENT_TEAM:default=preview:lower)
         INFOPLIST_KEY_CFBundleDisplayName: Farside
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        TARGETED_DEVICE_FAMILY: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_NSCameraUsageDescription: Scan the one-time connection code on your Mac.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        # Every way up, and no UIRequiresFullScreen: iPadOS needs both for Split View, Slide Over and Stage Manager.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         # Re-sign on iPhone (iOS/PhoneResign.swift) calls the Rust re-signer in Resign/, linked on devices only.
         SWIFT_OBJC_BRIDGING_HEADER: Resign/include/farside_resign.h
         "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/Resign/target/aarch64-apple-ios/release/libfarside_resign.a -framework Security -framework CoreFoundation -framework SystemConfiguration -framework Network -lresolv
