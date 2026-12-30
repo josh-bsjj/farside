@@ -262,10 +262,11 @@ test('Apple\'s answers: a dead token goes, a wrong key is said, the rest is trie
 test('a slow answer never touches a registration made meanwhile', async t => {
   const m = mac(t), a = aside(t, m.root), id = m.id('phone'), old = wish(), fresh = { ...old, token:hex(32) }, w = watcher(m);
   subscribe(m.file, id, old, jobs(), Date.now() - 60_000);
+  const before = load(m.file).devices[0].push.since;
   a.session('s'); w.look(); a.turn('s'); w.look();
   await w.send({ send:async () => { subscribe(m.file, id, fresh, jobs()); return { status:410, reason:'Unregistered', since:Date.now() + 1000 }; } });
   assert.equal(load(m.file).devices[0].push.token, fresh.token);
-  assert.equal(load(m.file).devices[0].push.since, load(m.file).devices[0].push.since, 'a new token keeps where it was');
+  assert.equal(load(m.file).devices[0].push.since, before, 'a new token keeps where it was');
 });
 
 test('sandbox and production are Apple\'s two servers, one connection each, and time out on their own', async t => {
@@ -302,6 +303,14 @@ test('a phone sets only its own, for the builds this Mac is set up for, and a Ma
   assert.equal(info(m.file, id).problem, 'schema');
 });
 
+test('a start that failed leaves nothing behind, so the next try starts again', t => {
+  const m = mac(t), id = m.id('phone'), j = { on:false, starts:0, ok:false, start:() => { j.on = true; j.starts++; return j.ok; }, stop:() => { j.on = false; }, installed:() => j.on };
+  assert.throws(() => subscribe(m.file, id, wish(), j), /didn’t start/);
+  assert.equal(j.on, false, 'the plist of a job that never ran is taken away');
+  j.ok = true; assert.equal(subscribe(m.file, id, wish(), j).on, true);
+  assert.deepEqual([j.starts, j.on], [2, true], 'asked again, and now it runs');
+});
+
 test('over the helper: signed in, one device each, with a nonce, and a tapped alert finds only an open session', async t => {
   const m = mac(t, []), pem = identity(['127.0.0.1']), j = jobs(), hosts = ['127.0.0.1'];
   const { request } = await import('node:https');
@@ -319,6 +328,7 @@ test('over the helper: signed in, one device each, with a nonce, and a tapped al
   assert.deepEqual((await act(one, 'pushOpen', { path:conversation(mine.secret, 'run') })).data, { id:'run', routine:true });
   for (const [token, path] of [[one, conversation(mine.secret, 'deleted')], [one, 'https://evil.example/'], [one, undefined], [two, conversation(mine.secret, 's')]])
     assert.equal((await act(token, 'pushOpen', { path })).status, 422);
+  assert.equal((await act(one, 'openable')).status, 400, 'only a tapped alert may ask which sessions are open');
   assert.equal((await act(two, 'pushOff')).data.on, false);
   assert.equal(load(m.file).devices.filter(d => d.push).length, 1, 'turning off what is off changes nobody else');
   assert.deepEqual([(await act(one, 'pushOff')).data.on, j.on], [false, false]);
@@ -334,6 +344,7 @@ test('a test alert says what Apple said, and never that it arrived', async t => 
   assert.deepEqual([got.length, got[0].body.aps.alert.body, got[0].body.farside.conversation, info(m.file, id).last.status], [1, 'This is a test from your Mac.', undefined, 'accepted']);
   assert.throws(() => askTest(m.file, id), /half a minute/, 'also once it was sent');
   subscribe(m.file, id, mine, jobs()); assert.throws(() => askTest(m.file, id), /half a minute/, 'and after signing up again');
+  unsubscribe(m.file, id, jobs()); subscribe(m.file, id, mine, jobs()); assert.throws(() => askTest(m.file, id), /half a minute/, 'and after turning alerts off and on');
   askTest(m.file, id, Date.now() + 31_000); update(m.file, s => { s.devices[0].push.test.at = Date.now(); }); await w.both(apns);
   writeFileSync(join(m.dir, 'push-state.json'), JSON.stringify({ ...w.state, alive:Date.now() }));
   assert.deepEqual([info(m.file, id).last.status, info(m.file, id).problem], ['refused', 'key']);
@@ -415,7 +426,7 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   const key = join(home, 'AuthKey_KEY0000001.p8');
   writeFileSync(key, PEM); writeFileSync(join(home, 'rsa.p8'), generateKeyPairSync('rsa', { modulusLength:2048 }).privateKey.export({ type:'pkcs8', format:'pem' }));
   const go = (...answers) => new Promise(done => {
-    const child = spawn(process.execPath, [join(pkg, 'setup.mjs'), 'notifications'], { env:{ HOME:home } });
+    const child = spawn(process.execPath, [join(pkg, 'setup.mjs'), 'notifications', ...go.mode ? [go.mode] : []], { env:{ HOME:home } });
     let out = '', seen = 0;
     const hear = d => { out += d; if (out.endsWith(': ') && out.length > seen) { seen = out.length; child.stdin.write((answers.shift() ?? '') + '\n'); } };
     child.stdout.on('data', hear); child.stderr.on('data', d => { out += d; });
@@ -438,6 +449,25 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   assert.match((await go('off')).out, /off for all devices/);
   assert.deepEqual([existsSync(settings), existsSync(join(dir, 'SidecarPush')), load(file).devices[0].push, load(file).devices.length], [false, false, undefined, 1], 'the pairing stays');
   assert.match(readFileSync(join(home, 'asked'), 'utf8'), /remove/);
+  // The installed copy is gone but the key may not be: the bundled one removes it, and nothing says so unless it ran.
+  assert.match((await go(key, '', 'TEAM000001', 'com.example.farside', '')).out, /Set up\./);
+  rmSync(join(dir, 'SidecarPush')); rmSync(join(home, 'asked')); go.mode = 'off';
+  assert.match((await go()).out, /key is gone from this Mac’s Keychain/);
+  assert.equal(readFileSync(join(home, 'asked'), 'utf8'), 'remove 0\n', 'the bundled program was asked');
+  rmSync(join(pkg, 'SidecarPush')); rmSync(join(home, 'asked'), { force:true });
+  const none = (await go()).out;
+  assert.ok(!existsSync(join(home, 'asked')) && !/is gone from/.test(none) && /Keychain/.test(none), 'no program, so no claim: ' + none);
+});
+
+test('the login agent never touches launchd, or writes its file, unless HOME is the account\'s real home', t => {
+  // launchctl ignores HOME, so a fake HOME alone would reach the live job. Here launchctl is a stand-in that notes its calls.
+  const home = mkdtempSync(join(tmpdir(), 'sidecar-agent-')), calls = join(home, 'calls'), stub = join(home, 'launchctl'), plist = join(home, 'Library/LaunchAgents/local.sidecar.chat.push.plist');
+  t.after(() => rmSync(home, { recursive:true, force:true }));
+  writeFileSync(stub, `#!/bin/sh\necho "$@" >> "${calls}"\n`, { mode:0o700 });
+  mkdirSync(join(home, 'Library/LaunchAgents'), { recursive:true }); writeFileSync(plist, 'old');
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `import { agent } from ${JSON.stringify(join(process.cwd(), 'Mac/push.mjs'))};
+    console.log(JSON.stringify([agent.start('/bin/sh', '/x/watch.mjs'), agent.stop() ?? null]));`], { env:{ HOME:home, PATH:process.env.PATH, FARSIDE_LAUNCHCTL:stub }, encoding:'utf8' });
+  assert.deepEqual([JSON.parse(out), existsSync(calls), readFileSync(plist, 'utf8')], [[false, null], false, 'old'], 'no launchctl call, and the file was neither written nor removed');
 });
 
 test('Aside asking for an app, or for your mouse and keyboard, is a plain approval that names neither', async t => {
