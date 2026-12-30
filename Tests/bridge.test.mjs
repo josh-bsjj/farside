@@ -961,6 +961,18 @@ test('the kept older file loses its key when that way in ends, and goes with its
   assert.ok(!existsSync(file + '.single'), 'another account');
 });
 
+test('pairing for another Mac account ends the dropped devices\' tunnels and keys at once', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-account-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), one = '1'.repeat(16), key = join(dir,'tunnels',one + '.json'), fake = fakeJobs();
+  writeFileSync(file, JSON.stringify({hosts:['10.0.0.2'],pin:'p',account:'me',devices:[{id:one,access:'a',seen:[],remote:{id:'m',phone:'p'}}]}));
+  mkdirSync(join(dir,'tunnels')); writeFileSync(key,'{"access":"on"}'); fake.jobs.set(`${LABEL}.${one}`, key);
+  invite(file, ['10.0.0.2'], 'p', 'me', 47518, fake);
+  assert.deepEqual([load(file).devices.length, [...fake.jobs.keys()], existsSync(key)], [1, [`${LABEL}.${one}`], true], 'the same account changes nothing');
+  invite(file, ['10.0.0.2'], 'p', 'someone else', 47518, fake);
+  assert.deepEqual([load(file).devices.length, [...fake.jobs.keys()], existsSync(key)], [0, [], false]);
+});
+
 test('tidying up never takes the key or the job of a device that is just turning it on', t => {
   const dir = mkdtempSync(join(tmpdir(),'sidecar-tidy-'));
   t.after(() => rmSync(dir,{recursive:true}));

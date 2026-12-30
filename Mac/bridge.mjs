@@ -38,14 +38,17 @@ export function identity(hosts = []) {
 // (Mac/devices.mjs). setup.mjs then ends their SidecarTunnels.
 export const revoke = file => removeAll(file).length > 0;
 
-export function invite(file, hosts, pin, account, port = 47518) {
+export function invite(file, hosts, pin, account, port = 47518, jobs) {
   const code = token();
   // A new code signs nobody out: /pair adds a device to the ones here. Another Mac account drops them all, so they
   // never see the new account's chats.
-  update(file, state => {
-    if (state.account !== account) { state.devices = []; trimOlder(file); }
+  const dropped = update(file, state => {
+    const drop = state.account !== account;
+    if (drop) { state.devices = []; trimOlder(file); }
     Object.assign(state, { hosts, pin, account, code:digest(code), until:Date.now() + 180000 });
+    return { drop }; // never a bare false: that writes nothing
   });
+  if (dropped.drop && jobs) sync(file, false, jobs); // their tunnels and keys end now, not at some later command
   return { hosts, port, pin, code };
 }
 
