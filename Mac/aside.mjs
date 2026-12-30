@@ -5,6 +5,7 @@ import { archived, assistantEntry, filming, forkNote, history, historyImage, lin
 import { filmed, running, start } from './video.mjs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { chmodSync, readdirSync } from 'node:fs';
 
 const home = homedir();
 // FARSIDE_ASIDE, else the two places Aside itself installs its CLI (the daemon checks the same pair).
@@ -176,9 +177,38 @@ function readOutput(files, path) {
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 
-// Aside's local CLI accepts text. Only explicitly sent JPEGs become private Mac files.
+// Aside's local CLI accepts text. Only explicitly sent JPEGs become private Mac files, in Downloads/Farside Photos: Aside's
+// read_file may not open Application Support, where they were before. Each send is a set: a folder named with 32 random hex
+// digits that holds 1.jpg to 4.jpg and an empty file named for the session that owns it.
 const photoOwner = (account, id) => createHash('sha256').update(account + '/' + id).digest('hex');
-function savePhotos(root, photos, prompt) {
+const PHOTO_DAYS = 30;
+/// Where the photos go, and where an earlier version put them (still shown from there, never written again).
+export function photoFolders(base = home) {
+  const real = realpathSync(base);
+  let downloads = join(real, 'Downloads');
+  try { downloads = realpathSync(downloads); } catch {} // not there yet, or moved to another disk with a link
+  return { folder:join(downloads, 'Farside Photos'), before:join(real, 'Library/Application Support/SidecarChat/Photos') };
+}
+// Downloads is yours to look through, so a set leaves it 30 days after it was sent. Only sets this helper made are deleted:
+// a real folder with such a name and nothing else in it. Your own files there, and anything behind a link, stay.
+function tidyPhotos(root, now = Date.now()) {
+  let names;
+  try { names = readdirSync(root); } catch { return; }
+  for (const name of names) {
+    if (!/^[a-f0-9]{32}$/.test(name)) continue;
+    try {
+      const dir = join(root, name), stat = lstatSync(dir);
+      if (!stat.isDirectory() || now - stat.mtimeMs < PHOTO_DAYS * 86400e3) continue;
+      if (readdirSync(dir).every(file => /^([1-4]\.jpg|[a-f0-9]{64})$/.test(file) && lstatSync(join(dir, file)).isFile()))
+        rmSync(dir, {recursive:true, force:true});
+    } catch {}
+  }
+}
+// macOS asks before a program may use Downloads, and answers "not permitted" after a No.
+const noDownloads = error => ['EPERM','EACCES'].includes(error?.code)
+  ? new Problem('Your Mac didn’t let Farside save photos in Downloads. On the Mac, allow it in System Settings > Privacy & Security > Files and Folders, then send them again.')
+  : error instanceof Problem ? error : new Problem('Check the Farside Photos folder in Downloads on your Mac.');
+function savePhotos(root, photos, prompt, mark) {
   if (!Array.isArray(photos) || !photos.length || photos.length > 4) throw new Problem('Choose up to four photos.');
   const images = photos.map(value => {
     if (typeof value !== 'string' || value.length > 2097152) throw new Problem('Each photo must fit in 1.5 MB.');
@@ -188,19 +218,26 @@ function savePhotos(root, photos, prompt) {
       throw new Problem('Choose a valid JPEG image.');
     return data;
   });
-  mkdirSync(root, {recursive:true, mode:0o700});
-  if (realpathSync(root) !== root) throw new Problem('Check the Farside photos folder on your Mac.');
   const dir = join(root, randomBytes(16).toString('hex'));
   const paths = images.map((_, i) => join(dir, (i + 1) + '.jpg'));
   const input = prompt + photoNote + paths.join('\n');
   if (input.length > 16000 || Buffer.byteLength(input) > 32768) throw new Problem('Shorten the message to include photos.');
-  mkdirSync(dir, {mode:0o700});
+  try {
+    mkdirSync(root, {recursive:true, mode:0o700});
+    // The folder itself, yours and private: not a link that leads elsewhere, and not one another user made.
+    const stat = lstatSync(root);
+    if (!stat.isDirectory() || stat.uid !== process.getuid() || realpathSync(root) !== root) throw new Problem('Check the Farside Photos folder in Downloads on your Mac.');
+    if (stat.mode & 0o077) chmodSync(root, 0o700);
+    mark(); // from now on the helper tidies the folder when it starts
+    tidyPhotos(root);
+    mkdirSync(dir, {mode:0o700});
+  } catch (error) { throw noDownloads(error); }
   try {
     images.forEach((data,i) => writeFileSync(paths[i], data, {flag:'wx', mode:0o600}));
     return {dir, input};
   } catch (error) {
     rmSync(dir, {recursive:true, force:true});
-    throw error;
+    throw noDownloads(error);
   }
 }
 
@@ -229,20 +266,24 @@ function forkInput(prompt, id, rows) {
   return prompt + forkNote + intro + lines.join('').trimEnd();
 }
 
-function phoneHistory(rows, root, owner) {
+function phoneHistory(rows, roots, owner) {
   for (const message of rows) {
     if (message.role !== 'user') continue;
     message.text = message.text.split(forkNote, 1)[0];
     const start = message.text.lastIndexOf(photoNote);
     if (start < 0) continue;
     const files = message.text.slice(start + photoNote.length).split('\n');
-    const key = files[0].slice(root.length + 1, root.length + 33);
-    if (!/^[a-f0-9]{32}$/.test(key) || files.length > 4 ||
-        !files.every((file,i) => file === join(root,key,(i + 1) + '.jpg'))) continue;
-    // A pasted file reference in another session must never grant access.
-    message.text = message.text.slice(0, start);
-    if (lstatSync(join(root,key,owner), {throwIfNoEntry:false})?.isFile())
-      message.images = files.map((_, i) => 'phone/' + key + '/' + (i + 1) + '.jpg');
+    for (const root of roots) {
+      const key = files[0].slice(root.length + 1, root.length + 33);
+      if (!/^[a-f0-9]{32}$/.test(key) || files.length > 4 ||
+          !files.every((file,i) => file === join(root,key,(i + 1) + '.jpg'))) continue;
+      // A pasted file reference in another session must never grant access.
+      message.text = message.text.slice(0, start);
+      let mine;
+      try { mine = lstatSync(join(root,key,owner), {throwIfNoEntry:false})?.isFile(); } catch {} // Downloads closed to the helper
+      if (mine) message.images = files.map((_, i) => 'phone/' + key + '/' + (i + 1) + '.jpg');
+      break;
+    }
   }
   return rows;
 }
@@ -258,12 +299,16 @@ export async function connect(run = cli, expected, base = home, openPage = brows
     const { sessions } = await invoke(['session', 'list', '--json']);
     return sessions.filter(s => !s.incognito && typeof s.id === 'string' && sessionID.test(s.id));
   }
-  const photosRoot = join(realpathSync(base), 'Library/Application Support/SidecarChat/Photos');
+  const { folder:photosRoot, before:photosBefore } = photoFolders(base);
+  // A helper that never saved a photo stays out of Downloads, so macOS doesn't ask anybody who doesn't send photos.
+  const photosUsed = join(photosBefore, '..', 'photos-in-downloads');
+  const markPhotos = () => { try { mkdirSync(join(photosUsed, '..'), {recursive:true, mode:0o700}); writeFileSync(photosUsed, '', {mode:0o600}); } catch {} };
+  if (existsSync(photosUsed)) tidyPhotos(photosRoot);
   const messagesFor = (id, limit) => {
     const rows = history(root, id, limit);
     // A busy or changed database: never fall back to `session inspect`, which would replace the chat with one message.
     if (!rows) throw new Problem('Couldn’t read this session on the Mac. Pull to retry.');
-    return phoneHistory(rows, photosRoot, photoOwner(account.identity, id));
+    return phoneHistory(rows, [photosRoot, photosBefore], photoOwner(account.identity, id));
   };
   function picture(tab) {
     return picturing = invoke(['repl', ...tab.profile ? ['--profile=' + tab.profile] : [],
@@ -383,9 +428,12 @@ export async function connect(run = cli, expected, base = home, openPage = brows
           if (!messagesFor(id, MAX_HISTORY).some(m => m.images?.includes(path)) ||
               !/^phone\/[a-f0-9]{32}\/[1-4]\.jpg$/.test(path)) throw unavailable;
           const file = path.slice(6);
-          const stat = lstatSync(join(photosRoot,file), {throwIfNoEntry:false});
-          if (!stat?.isFile() || stat.nlink !== 1) throw unavailable;
-          return readOutput([{dir:photosRoot, path:file, stat}], file);
+          for (const dir of [photosRoot, photosBefore]) {
+            let stat;
+            try { stat = lstatSync(join(dir,file), {throwIfNoEntry:false}); } catch {}
+            if (stat?.isFile() && stat.nlink === 1) return readOutput([{dir, path:file, stat}], file);
+          }
+          throw unavailable;
         }
         const bytes = historyImage(root, session, path);
         if (!bytes) throw unavailable;
@@ -444,7 +492,7 @@ export async function connect(run = cli, expected, base = home, openPage = brows
     // Steer and queue accept positional arguments only. Keep prompt text after the option terminator.
     if (action === 'steer' || action === 'queue') args.push('--', prompt);
     inTime();
-    const upload = uploading ? savePhotos(photosRoot, photos, prompt) : null;
+    const upload = uploading ? savePhotos(photosRoot, photos, prompt, markPhotos) : null;
     let result;
     const bindPhotos = session => writeFileSync(join(upload.dir, photoOwner(account.identity, session)), '', {flag:'wx', mode:0o600});
     try {

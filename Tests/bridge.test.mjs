@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { chmodSync, lstatSync, readdirSync, realpathSync, renameSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, copyFileSync, existsSync, symlinkSync, truncateSync, utimesSync } from 'node:fs';
@@ -570,6 +571,9 @@ test('phone photos are sent as local JPEG files and can only be read in the owni
   await perform({action:'photoNew', prompt:'Compare', photos:[data, data]});
   const files = sent.split('\n').slice(-2);
   assert.equal(files.every(file => readFileSync(file).equals(image)),true);
+  const folder = join(realpathSync(home), 'Downloads/Farside Photos');
+  assert.ok(files.every(file => file.startsWith(folder + '/')), 'where Aside may read files, not in Application Support');
+  assert.deepEqual([folder, join(files[0], '..'), files[0]].map(path => lstatSync(path).mode & 0o777), [0o700, 0o700, 0o600]);
   assert.ok(sent.startsWith('Compare\n') && sent.includes('read_file') && !sent.includes(data));
   for (const id of [chat.id, 'other']) {
     for (const [i, e] of [{kind:'input', requestId:'a', message:{role:'user',content:sent}},
@@ -598,6 +602,80 @@ test('phone photos are sent as local JPEG files and can only be read in the owni
       await assert.rejects(perform({action:'image',id:'other',path:saved.images[0]}), Problem);
     }
   }
+});
+
+test('phone photos leave Downloads after 30 days, earlier ones still show, and nothing else in the folder is touched', async t => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'farside-photos-')));
+  t.after(() => { chmodSync(join(home, 'Downloads'), 0o700); rmSync(home, {recursive:true, force:true}); });
+  const root = join(home,'.aside/u/37'), folder = join(home, 'Downloads/Farside Photos'), before = join(home, 'Library/Application Support/SidecarChat/Photos');
+  mkdirSync(root, {recursive:true});
+  const db = new DatabaseSync(join(root, 'bayside.sqlite'));
+  t.after(() => db.close());
+  db.exec('CREATE TABLE bayside_events (session TEXT, seq INTEGER, kind TEXT, body TEXT)');
+  let sent;
+  const run = async (args, input) => {
+    if (args[0] === 'account') return {account:{id:37, createdAt:1}};
+    if (args[3] === 'list') return {sessions:[chat]};
+    sent = input;
+    return {session:chat};
+  };
+  const data = readFileSync('iOS/Assets.xcassets/Afterglow.imageset/Afterglow.jpg').toString('base64');
+  const say = content => [{kind:'input', requestId:'a', message:{role:'user', content}}, {kind:'turnStart', requestId:'a', turnId:'a'}]
+    .forEach((e, i) => db.prepare('INSERT INTO bayside_events VALUES (?,?,?,?)').run(chat.id, i + 1, e.kind, JSON.stringify(e)));
+  const sets = () => readdirSync(folder).filter(name => /^[a-f0-9]{32}$/.test(name) && !lstatSync(join(folder, name)).isSymbolicLink());
+
+  const days = n => new Date(Date.now() - n * 86400e3), age = (path, n) => utimesSync(path, days(n), days(n));
+
+  // A helper that never saved a photo stays out of Downloads, where macOS asks before a program may look: a set old enough
+  // to go is still there after it starts, and goes with the first photo.
+  const stale = join(folder, 'c'.repeat(32));
+  mkdirSync(stale, {recursive:true});
+  writeFileSync(join(stale, '1.jpg'), 'old');
+  age(stale, 31);
+  let perform = await connect(run, undefined, home);
+  assert.ok(existsSync(stale));
+
+  // Sent with an earlier version: still shown, from where it was saved.
+  await perform({action:'photoResume', id:chat.id, prompt:'Earlier', photos:[data]});
+  assert.ok(!existsSync(stale));
+  const [set] = sets();
+  mkdirSync(before, {recursive:true});
+  renameSync(join(folder, set), join(before, set));
+  say(sent.replaceAll(folder, before));
+  const [message] = await perform({action:'history', id:chat.id});
+  assert.deepEqual([message.text, message.images], ['Earlier', [`phone/${set}/1.jpg`]]);
+  assert.equal((await perform({action:'image', id:chat.id, path:message.images[0]})).data, data);
+
+  // Old sets go with the next photo. What Farside didn't make stays: your own folder, a set with a file of yours, a link.
+  await perform({action:'photoResume', id:chat.id, prompt:'Old', photos:[data, data]});
+  const old = sets()[0];
+  await perform({action:'photoResume', id:chat.id, prompt:'Recent', photos:[data]});
+  const recent = sets().find(name => name !== old), mixed = 'a'.repeat(32), linked = 'b'.repeat(32), elsewhere = join(home, 'elsewhere');
+  for (const path of [join(folder, 'Holiday'), join(folder, mixed), elsewhere]) mkdirSync(path);
+  for (const path of [join(folder, 'Holiday/1.jpg'), join(folder, mixed, '1.jpg'), join(folder, mixed, 'notes.txt'), join(elsewhere, '1.jpg')]) writeFileSync(path, 'mine');
+  symlinkSync(elsewhere, join(folder, linked));
+  for (const path of [join(folder, 'Holiday'), join(folder, mixed), elsewhere, join(folder, old)]) age(path, 31);
+  age(join(folder, recent), 29);
+  await perform({action:'photoResume', id:chat.id, prompt:'Next', photos:[data]});
+  assert.ok(!existsSync(join(folder, old)), 'gone after 30 days');
+  assert.ok([recent, 'Holiday/1.jpg', mixed + '/notes.txt', mixed + '/1.jpg', linked].every(name => existsSync(join(folder, name))) && existsSync(join(elsewhere, '1.jpg')));
+  assert.equal(sets().length, 3, 'the recent one, the mixed one and the one just sent');
+
+  // Without another photo: the helper tidies up when it starts, once it has saved a photo there.
+  age(join(folder, recent), 31);
+  perform = await connect(run, undefined, home);
+  assert.ok(!existsSync(join(folder, recent)) && existsSync(join(folder, mixed, 'notes.txt')));
+  assert.deepEqual((await perform({action:'history', id:chat.id})).map(m => m.text), ['Earlier'], 'the message stays');
+
+  // A link in place of the folder, or a Mac that keeps Farside out of Downloads: say so, and write nowhere else.
+  const sends = () => perform({action:'photoResume', id:chat.id, prompt:'No', photos:[data]});
+  renameSync(folder, folder + ' kept');
+  symlinkSync(elsewhere, folder);
+  await assert.rejects(sends(), /Farside Photos/);
+  assert.deepEqual(readdirSync(elsewhere), ['1.jpg']);
+  rmSync(folder);
+  chmodSync(join(home, 'Downloads'), 0o500);
+  await assert.rejects(sends(), error => error instanceof Problem && /Privacy & Security/.test(error.message));
 });
 
 test('connections are kept on private networks (any Wi-Fi, hotspot, Tailscale) and never on public addresses', async () => {
