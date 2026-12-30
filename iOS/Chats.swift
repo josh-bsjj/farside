@@ -76,6 +76,13 @@ struct Chats: View {
                 Text("You will need to pair again to view or continue chats on this Mac.")
             }
         }
+        // Aside's command-line tool can't start a session in a project. Say so before, not after.
+        .alert("Start Outside “\(store.projectList.project(store.scope)?.name ?? "This Project")”?", isPresented: $store.outside) {
+            Button("Start Without a Project") { store.openNewChat() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Aside starts sessions in a project only in its own app on \(macs.all.count > 1 ? mac.name : "your Mac"). A session you start here won’t be in the project or know its instructions and files.")
+        }
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
         .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs, reach) } }
         .onAppear { Stores.show(store) }
@@ -111,7 +118,7 @@ struct Chats: View {
             searchText: $searchText,
             listing: $listing,
             onNewChat: {
-                store.openNewChat()
+                store.askNewChat()
             },
             onRequestDisconnect: {
                 showDisconnectConfirmation = true
@@ -146,7 +153,7 @@ private struct NothingOpen: View {
             Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
                 .font(.largeTitle.weight(.medium)).tracking(-1.4)
             Text("Choose a session, or start a new one.").font(.subheadline).foregroundStyle(.secondary)
-            Button { store.openNewChat() } label: {
+            Button { store.askNewChat() } label: {
                 Label("New session", systemImage: "square.and.pencil").font(.body.weight(.semibold))
                     .foregroundStyle(.white).padding(.horizontal, 20).frame(minHeight: 48).contentShape(Capsule())
                     .glass(Capsule(), tint: .signal, interactive: true, fill: .signal)
@@ -161,7 +168,6 @@ private struct NothingOpen: View {
 // The list's filter and order. Kept above it, so they stay when a window changes width.
 private struct Listing: Equatable {
     var filter = "All", order = "Recent"
-    var project: String?
 }
 
 extension View {
@@ -539,6 +545,30 @@ private final class ChatsStore {
     var isLoadingModels = false
     var modelsError: String?
 
+    // Projects. With this Mac's sessions, so another Mac's choice or list never shows here.
+    var scope = Scope.all { didSet { if scope != oldValue { saveSoon() } } }
+    private var projects: [Project]?   // nil: not loaded, or a helper before Projects
+    private(set) var projectsError: String?
+    var projectList: ProjectList { ProjectList(projects, sessions: sessions) }
+
+    /// While the list shows one project, a new session needs your word that it may be outside of it.
+    var outside = false
+    func askNewChat() { if case .project = scope { outside = true } else { openNewChat() } }
+
+    func refreshProjects() async {
+        do {
+            let fetched = try await api.projects()
+            projects = fetched
+            projectsError = nil
+            scope = projectList.upgraded(scope)
+            saveSoon()
+        } catch {
+            if isCancellation(error) { return }
+            // The last list stays. An older helper never had one, and the sessions' own projects still show.
+            projectsError = friendlyErrorMessage(error)
+        }
+    }
+
     // New chat drafts (survive returning to list while pending)
     var drafts: [NewChatDraft] = [] { didSet { if drafts.map(\.promptText) != oldValue.map(\.promptText) { saveSoon() } } }
 
@@ -584,6 +614,7 @@ private final class ChatsStore {
             composerTextByChat = saved.drafts
             readOnPhone = saved.read ?? [:]
             listedAt = saved.at
+            (scope, projects) = (saved.scope ?? .all, saved.projects)
             drafts = (saved.waiting ?? []).map { NewChatDraft(id: $0.id, promptText: $0.text) }
         }
     }
@@ -603,7 +634,7 @@ private final class ChatsStore {
     // On the phone only, in the app's cache folder, readable only while the phone is unlocked.
     private struct Saved: Codable {
         struct Waiting: Codable { let id: UUID, text: String }   // a new session you haven't sent: text only
-        var sessions: [Chat]; var drafts: [String: String]; var read: [String: String]?; var at: Date?; var waiting: [Waiting]?
+        var sessions: [Chat]; var drafts: [String: String]; var read: [String: String]?; var at: Date?; var waiting: [Waiting]?; var scope: Scope?; var projects: [Project]?
     }
     private var cacheURL: URL { Macs.cache(api.pin) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -617,7 +648,8 @@ private final class ChatsStore {
             let saved = Saved(sessions: self.sessions, drafts: self.composerTextByChat.filter { !$0.value.isEmpty },
                               read: self.readOnPhone.filter { ids.contains($0.key) }, at: self.listedAt,
                               // Not a fork: without the session it continues, it would be another message.
-                              waiting: self.drafts.filter { $0.fork == nil && !$0.isSending && !$0.promptText.isEmpty }.map { .init(id: $0.id, text: $0.promptText) })
+                              waiting: self.drafts.filter { $0.fork == nil && !$0.isSending && !$0.promptText.isEmpty }.map { .init(id: $0.id, text: $0.promptText) },
+                              scope: self.scope, projects: self.projects)
             try? JSONEncoder().encode(saved).write(to: self.cacheURL, options: [.atomic, .completeFileProtection])
         }
     }
@@ -765,6 +797,8 @@ private final class ChatsStore {
             if !AppUpdate.shared.hasSession { Task { await AppUpdate.shared.refresh(api: api) } }
             hasLoadedSessions = true
             (listedAt, listFailed) = (.now, false)
+            // The first time, after a failure once sessions carry IDs, and when a session is in a project the list doesn't have, or has under another name.
+            if ProjectList.needsFetch(projects, failed: projectsError != nil, sessions: sessions) { Task { await refreshProjects() } }
             sessionsError = nil
             backgroundSyncIssue = nil
             backgroundFailures = 0
@@ -1199,6 +1233,8 @@ private struct SessionListView: View {
     @State private var pendingRemoval = Set<String>()
     @State private var problem: String?
     @State private var showRoutines = false
+    @State private var showProjects = false
+    @Environment(\.macName) private var macName
     @State private var showTabs = false
     @State private var showApp = false
     @State private var hideSigning = false
@@ -1208,7 +1244,15 @@ private struct SessionListView: View {
     @State private var pulling = false
 
     private var filter: String { get { listing.filter } nonmutating set { listing.filter = newValue } }
-    private var project: String? { get { listing.project } nonmutating set { listing.project = newValue } }
+    private var projects: ProjectList { store.projectList }
+    /// The chosen project's name, or "No project". nil: all sessions.
+    private var scopeName: String? {
+        switch store.scope {
+        case .all: nil
+        case .none: "No project"
+        case .project: projects.project(store.scope)?.name ?? "Project removed"
+        }
+    }
     private var order: String { listing.order }
 
     @FocusState private var searchFocused: Bool
@@ -1224,7 +1268,7 @@ private struct SessionListView: View {
     private var sessions: [Chat] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.sessions.filter { chat in
-            guard project == nil || project == chat.project,
+            guard ProjectList.holds(store.scope, chat),
                   query.isEmpty || macMatches.contains(chat.id)
                     || [chat.title, chat.preview?.text, chat.project, chat.modelID, chat.provider, chat.status, chat.id]
                     .compactMap({ $0 }).contains(where: { $0.localizedCaseInsensitiveContains(query) }) else { return false }
@@ -1289,6 +1333,7 @@ private struct SessionListView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshSessions(userInitiated: true) } }
+                    Button("Projects", systemImage: "folder") { showProjects = true }
                     Button("Routines", systemImage: "clock.arrow.circlepath") { showRoutines = true }
                     Button("Watch a Tab", systemImage: "play.rectangle") { showTabs = true }
                     Button("Archived", systemImage: "archivebox") { store.open(.archived) }
@@ -1326,6 +1371,9 @@ private struct SessionListView: View {
         .sheet(isPresented: $showRoutines) {
             Routines(api: store.api) { id in store.routineRuns.insert(id); store.open(.chat(id)) }
         }
+        .sheet(isPresented: $showProjects) {
+            ProjectsView(list: projects, scope: store.scope, macName: macName, problem: store.projectsError, load: { await store.refreshProjects() }) { store.scope = $0 }
+        }
         .sheet(isPresented: $showTabs) { MacTabs(api: store.api) }
         .sheet(isPresented: $showApp) { AppUpdates(api: store.api) }
         .sheet(isPresented: $showMemory) { MemorySearch(api: store.api) }
@@ -1358,7 +1406,8 @@ private struct SessionListView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 if store.hasLoadedSessions {
-                    Text(store.sessions.count == 1 ? "1 session" : "\(store.sessions.count) sessions")
+                    let count = store.sessions.filter { ProjectList.holds(store.scope, $0) }.count
+                    Text(count == 1 ? "1 session" : "\(count) sessions")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }.padding(.top, -6)
@@ -1381,10 +1430,20 @@ private struct SessionListView: View {
         .contentShape(Capsule()).onTapGesture { searchFocused = true }
     }
 
-    // Quick filters as chips; project and order live in the menu at the end.
+    // Quick filters as chips, with the project first. The order lives in the menu at the end.
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                Button { showProjects = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                        Text(scopeName ?? "Projects").lineLimit(1).frame(maxWidth: 170, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.ink)
+                    .padding(.horizontal, 14).frame(minHeight: 34)
+                    .glass(Capsule(), tint: scopeName == nil ? nil : .activity.opacity(0.18), interactive: true, fill: .ink.opacity(scopeName == nil ? 0.06 : 0.14))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Projects").accessibilityValue(scopeName ?? "All sessions")
                 ForEach(["All", "Needs you", "Running", "Unread", "Failed", "Pinned", "Temporary"], id: \.self) { name in
                     Button { filter = name } label: {
                         Text(name).font(.subheadline.weight(.medium))
@@ -1395,25 +1454,15 @@ private struct SessionListView: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(filter == name ? .isSelected : [])
                 }
                 Menu {
-                    let projects = Set(store.sessions.compactMap(\.project)).sorted()
-                    if !projects.isEmpty || project != nil {
-                        Picker("Project", selection: $listing.project) {
-                            Text("All projects").tag(nil as String?)
-                            ForEach(projects, id: \.self) { Text($0).tag(Optional($0)) }
-                        }.pickerStyle(.menu)
-                    }
                     Picker("Order", selection: $listing.order) {
                         ForEach(["Recent", "Oldest", "Title"], id: \.self) { Text($0) }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "line.3.horizontal.decrease")
-                        if let project { Text(project).lineLimit(1) }
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(Color.ink)
+                    Image(systemName: "line.3.horizontal.decrease").font(.subheadline.weight(.medium)).foregroundStyle(Color.ink)
                         .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 34)
-                        .glass(Capsule(), tint: project == nil ? nil : .activity.opacity(0.18), interactive: true, fill: .ink.opacity(project == nil ? 0.06 : 0.14))
+                        .glass(Capsule(), interactive: true, fill: .ink.opacity(0.06))
                         .frame(minHeight: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Project and order").accessibilityValue([project ?? "All projects", order].joined(separator: ", "))
+                }.accessibilityLabel("Order").accessibilityValue(order)
             }.glassGroup().padding(.vertical, 2).padding(.horizontal, 18)
         }.padding(.horizontal, -18) // scroll edge to edge, aligned with the list
     }
@@ -1462,7 +1511,7 @@ private struct SessionListView: View {
             }.buttonStyle(.plain)
             Divider()
         }
-        if let routine = nextRoutine, term.isEmpty, filter == "All", project == nil,
+        if let routine = nextRoutine, term.isEmpty, filter == "All", store.scope == .all,
            routine.nextRunAt.flatMap(DateHelper.date).map({ $0 > .now }) ?? false {
             Button { showRoutines = true } label: {
                 // Stacked at accessibility sizes, like the session rows, so the name stays readable.
@@ -1495,6 +1544,18 @@ private struct SessionListView: View {
                         Button("Try Again") { Task { await store.refreshSessions(userInitiated: true) } }
                     }.padding(.top, 40)
                 }
+            } else if store.sessionsError == nil, projects.isGone(store.scope) {
+                ContentUnavailableView {
+                    Label("Project Removed", systemImage: "folder.badge.questionmark")
+                } description: { Text("It is no longer in Aside on \(macName ?? "your Mac"). Its sessions, if they were kept, are under All sessions.") } actions: {
+                    Button("Show All Sessions") { store.scope = .all }
+                }.padding(.top, 40)
+            } else if store.sessionsError == nil, store.scope != .all, filter == "All", term.isEmpty {
+                ContentUnavailableView {
+                    Label("No Sessions Here", systemImage: "folder")
+                } description: { Text("Sessions you start in this project in Aside on \(macName ?? "your Mac") appear here.") } actions: {
+                    Button("Show All Sessions") { store.scope = .all }
+                }.padding(.top, 40)
             } else if store.sessionsError == nil {
                 ContentUnavailableView {
                     Label(store.sessions.isEmpty ? "No Sessions Yet" : "No Matching Sessions", systemImage: "bubble.left.and.bubble.right")
@@ -1503,8 +1564,8 @@ private struct SessionListView: View {
                                                 : "Try another search or filter.")
                 } actions: {
                     if store.sessions.isEmpty { Button("New Session", action: onNewChat) }
-                    else if filter != "All" || project != nil || !term.isEmpty {
-                        Button("Clear Filters") { filter = "All"; project = nil; searchText = "" }
+                    else if filter != "All" || store.scope != .all || !term.isEmpty {
+                        Button("Clear Filters") { filter = "All"; store.scope = .all; searchText = "" }
                     }
                 }.padding(.top, 40)
             }
@@ -1749,6 +1810,10 @@ private struct NewChatView: View {
                                 .font(.title3).lineLimit(3)
                             Text("Aside starts a new session that knows the last messages \(fork.after == nil ? "of this one" : "up to that reply"), but not its files or open tabs. The original stays as it is.")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                            if let project = store.chat(for: fork.id)?.project {
+                                Label("The new session won’t be in “\(project)”. Move it there in Aside on \(macName ?? "your Mac").", systemImage: "folder")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                         } else {
                             Text("Ask Aside \(Text("anything").font(.custom("Baskerville-Italic", size: 39, relativeTo: .largeTitle)))")
                                 .font(.largeTitle.weight(.medium)).tracking(-1.4)
@@ -2561,13 +2626,14 @@ private struct ChatDetailView: View {
         .navigationTitle(chat == nil && store.childSessions[chatID] != nil ? "Subagent"
                          : chat == nil && store.routineRuns.contains(chatID) ? "Routine run" : displayTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(StatusSubtitle(text: isBusy ? (status == .queued ? "Queued" : status == .suspended ? "Waiting for you on the Mac" : "Working")
-                                     : chat?.project ?? chat?.modelID))
+        // The project stays in sight, also while it works.
+        .modifier(StatusSubtitle(text: [isBusy ? (status == .queued ? "Queued" : status == .suspended ? "Waiting for you on the Mac" : "Working") : nil,
+                                        chat?.project ?? (isBusy ? nil : chat?.modelID)].compactMap { $0 }.joined(separator: " · "), title: chat?.project == nil ? nil : displayTitle))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if let chat {
-                        if let project = chat.project { Text(project) }
+                        if let project = chat.project { Label("Project: \(project)", systemImage: "folder") }
                         if let model = chat.modelID { Text([chat.provider, model].compactMap { $0 }.joined(separator: " / ")) }
                         if chat.effort != nil || chat.speed != nil {
                             Text([chat.effort.map { "Effort: \($0)" }, chat.speed.map { "Speed: \($0)" }].compactMap { $0 }.joined(separator: " · "))
@@ -2908,8 +2974,19 @@ private enum Alerts {
 
 struct StatusSubtitle: ViewModifier {
     let text: String?
+    var title: String?   // given: iOS 18, which has no subtitles, shows both lines too
     func body(content: Content) -> some View {
-        if #available(iOS 26, *), let text { content.navigationSubtitle(text) } else { content }
+        if #available(iOS 26, *), let text, !text.isEmpty { content.navigationSubtitle(text) }
+        else if let title, let text {
+            content.toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(title).font(.headline).lineLimit(1)
+                        Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+        } else { content }
     }
 }
 

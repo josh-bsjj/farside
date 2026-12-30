@@ -190,7 +190,7 @@ test('real Swift client, TLS pin, one-use QR, model, history and actions on loop
   const dir = mkdtempSync(join(tmpdir(),'sidecar-test-'));
   t.after(() => rmSync(dir, { recursive:true }));
   const binary = join(dir,'client');
-  execFileSync('swiftc',['iOS/API.swift','iOS/Reach.swift','Tests/Client.swift','-o',binary]);
+  execFileSync('swiftc',['iOS/API.swift','iOS/Projects.swift','iOS/Reach.swift','Tests/Client.swift','-o',binary]);
   const calls = [];
   const hosts = ['127.0.0.1'];
   const file = join(dir, 'pairing.json');
@@ -409,7 +409,7 @@ esac
     const sessions = await perform({action:'sessions'});
     assert.deepEqual(sessions, [
       {id:'demo',title:'Sample',status:'idle',updatedAt:'2026-01-01T00:00:00Z',pinned:true,unread:false,temporary:false,
-        provider:'demo-provider',modelID:'demo/model-1',effort:'high',project:'Trips'},
+        provider:'demo-provider',modelID:'demo/model-1',effort:'high',project:'Trips',projectID:'p1'},
       {id:'plain',title:'Plain',status:'unknown',updatedAt:'2026-01-01T00:00:00Z',pinned:false,unread:true,temporary:true}]);
     assert.deepEqual(await perform({action:'archive',id:'demo'}),{id:'demo',outcome:'archived'});
     assert.deepEqual(await perform({action:'delete',id:'demo',confirm:true}),{id:'demo',outcome:'deleted'});

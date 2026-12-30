@@ -210,7 +210,7 @@ test('sessionDetails reads model and Project name only for requested, non-incogn
     db.close();
     const details = sessionDetails(dir, ['a', 'b', 'private', 'missing']);
     assert.deepEqual([...details.keys()], ['a', 'b']);
-    assert.deepEqual(details.get('a'), { provider: 'openai', modelID: 'gpt-6', project: 'Work', effort:'high', speed:'fast', pending:'approval',
+    assert.deepEqual(details.get('a'), { provider: 'openai', modelID: 'gpt-6', project: 'Work', projectID: 'p', effort:'high', speed:'fast', pending:'approval',
       permission: 'full-access' });
     assert.deepEqual(details.get('b'), {}, 'only guard or full-access');
     assert.equal(sessionDetails(join(dir, 'nope'), ['a']).size, 0);

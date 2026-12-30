@@ -175,7 +175,7 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       const input = JSON.parse(Buffer.concat(parts).toString());
       if (!input || typeof input.action !== 'string' || upload !== ['photoNew','photoResume','photoFork'].includes(input.action)) return reply(400, {});
       if (!paired(load(file))) return reply(401, {});
-      if (!['sessions','history','image','models','savesChats','tabs','skills','appStatus','macInfo','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
+      if (!['sessions','history','image','models','savesChats','projects','tabs','skills','appStatus','macInfo','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
         if (typeof input.nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.nonce)) return reply(400, {});
         let refused;
         update(file, now => {
