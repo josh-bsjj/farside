@@ -262,10 +262,11 @@ test('Apple\'s answers: a dead token goes, a wrong key is said, the rest is trie
 test('a slow answer never touches a registration made meanwhile', async t => {
   const m = mac(t), a = aside(t, m.root), id = m.id('phone'), old = wish(), fresh = { ...old, token:hex(32) }, w = watcher(m);
   subscribe(m.file, id, old, jobs(), Date.now() - 60_000);
+  const before = load(m.file).devices[0].push.since;
   a.session('s'); w.look(); a.turn('s'); w.look();
   await w.send({ send:async () => { subscribe(m.file, id, fresh, jobs()); return { status:410, reason:'Unregistered', since:Date.now() + 1000 }; } });
   assert.equal(load(m.file).devices[0].push.token, fresh.token);
-  assert.equal(load(m.file).devices[0].push.since, load(m.file).devices[0].push.since, 'a new token keeps where it was');
+  assert.equal(load(m.file).devices[0].push.since, before, 'a new token keeps where it was');
 });
 
 test('sandbox and production are Apple\'s two servers, one connection each, and time out on their own', async t => {
