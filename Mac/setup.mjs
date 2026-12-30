@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline/promises';
 import { accountKey, Problem } from './aside.mjs';
 import { identity, invite, kind, onlyTailscale, revoke } from './bridge.mjs';
 import { load, remove, update } from './devices.mjs';
-import { stopAll, sync } from './remote.mjs';
+import { agent, stopAll, sync } from './remote.mjs';
 
 process.umask(0o077);
 const label = 'local.sidecar.chat.mac';
@@ -61,7 +61,7 @@ async function choose(mode) {
 }
 
 function pair(hosts, pin, account) {
-  const invitation = invite(config, hosts, pin, account);
+  const invitation = invite(config, hosts, pin, account, undefined, agent);
   console.log('Scan the code with Farside on your iPhone or iPad. It expires in three minutes. Devices already paired stay paired.');
   run(join(import.meta.dirname, 'SidecarHost'), ['qr'], JSON.stringify(invitation));
 }

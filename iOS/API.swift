@@ -228,12 +228,13 @@ final class Route: Sendable {
         var found: String?      // the address (Bonjour or hotspot) that last reached it, tried first next time
         var tunnelled = false   // the last request went through Connect from anywhere
         var base: URL?          // where the last request reached it, through the tunnel or not
+        var network = 0         // counts the changes of network: an answer that began before one writes nothing above
         // Messages and uploads under way in the tunnel. A restart would cut them off, and then nobody knows whether they arrived.
         var sending = 0
         var rules = RouteRules()   // which ways you allow (Macs.swift)
     }
     /// Another network: what was found on the last one is void. A message under way goes on, and your rules stay.
-    func networkChanged() { state.withLock { ($0.found, $0.tunnelled, $0.base) = (nil, false, nil) } }
+    func networkChanged() { state.withLock { ($0.found, $0.tunnelled, $0.base) = (nil, false, nil); $0.network += 1 } }
     /// Told how each request to a Mac went, and when it began (Reach.swift).
     nonisolated(unsafe) static var report: @Sendable (_ mac: String, MacStatus, _ began: Date) -> Void = { _, _, _ in }
     let state = OSAllocatedUnfairLock(initialState: State())
@@ -540,7 +541,7 @@ struct API: Codable, Hashable, Sendable {
         let session = Self.session(pin: pin, pairing: pairing)
         defer { if pairing { session.finishTasksAndInvalidate() } }
         let route = route
-        let rules = pairing ? RouteRules() : route.state.withLock { $0.rules }, asked = Date.now
+        let rules = pairing ? RouteRules() : route.state.withLock { $0.rules }, asked = Date.now, network = route.state.withLock { $0.network }
         let write = !["ready", "sessions", "projects", "macInfo", "models", "history", "pair", "savesChats", "tabs", "skills", "appStatus",
                       "outputs", "file", "image", "links", "tabView", "videoStart", "routines", "memory", "archived", "search", "stepDetail"].contains(action)
         // Only race read-only probes. A pairing code or chat command is submitted once.
@@ -576,7 +577,7 @@ struct API: Codable, Hashable, Sendable {
                         if status == 401 { throw ConnectionError.signedOut }
                         guard status == 204 else { return nil }
                         let way = host == nil ? Transport.anywhere : Interface.transport(from: trace.local, Interface.current())
-                        // Not over a way you shut out, or one that can't be told while something is: nothing of yours is sent.
+                        // Not over a way you shut out, or one that can't be told while something is: nothing more is sent. The probe above went first, inside the pinned connection, as the way is only known once it answered.
                         guard rules.allows(way) else { return nil }
                         if host != nil { direct.withLock { $0 = true } }
                         ways.withLock { $0[url] = way }
@@ -606,6 +607,7 @@ struct API: Codable, Hashable, Sendable {
                     switch (response as? HTTPURLResponse)?.statusCode {
                     case 200:
                         route.state.withLock {
+                            guard $0.network == network else { return } // began on another network: what it found is void
                             ($0.tunnelled, $0.base) = (base.port != port, base)
                             if base.port == port, let host = base.host, !hosts.contains(host) { $0.found = host }
                         }
