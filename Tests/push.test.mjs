@@ -327,6 +327,7 @@ test('over the helper: signed in, one device each, with a nonce, and a tapped al
   assert.deepEqual((await act(one, 'pushOpen', { path:conversation(mine.secret, 'run') })).data, { id:'run', routine:true });
   for (const [token, path] of [[one, conversation(mine.secret, 'deleted')], [one, 'https://evil.example/'], [one, undefined], [two, conversation(mine.secret, 's')]])
     assert.equal((await act(token, 'pushOpen', { path })).status, 422);
+  assert.equal((await act(one, 'openable')).status, 400, 'only a tapped alert may ask which sessions are open');
   assert.equal((await act(two, 'pushOff')).data.on, false);
   assert.equal(load(m.file).devices.filter(d => d.push).length, 1, 'turning off what is off changes nobody else');
   assert.deepEqual([(await act(one, 'pushOff')).data.on, j.on], [false, false]);
