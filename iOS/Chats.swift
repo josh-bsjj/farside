@@ -19,7 +19,10 @@ struct Chats: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var showDisconnectConfirmation = false
     @State private var showMacs = false
+    @State private var showNotifications = false
+    @State private var opening: Opening?
     @Environment(Reach.self) private var reach
+    @Environment(Push.self) private var push
 
     init(mac: PairedMac, macs: Macs) {
         self.mac = mac
@@ -29,9 +32,12 @@ struct Chats: View {
 
     /// A Mac answers again: its list and open conversation load now. Nothing you wrote is sent.
     static func returned(_ mac: String) { Stores.refresh(mac) }
+    /// The conversation on screen, when this Mac is.
+    static func openSession(_ mac: String) -> String? { Stores.openSession(mac) }
 
     /// Forgets one Mac: its pairing, its keys, and everything saved from it. The others aren't touched.
-    static func forget(_ mac: PairedMac, _ macs: Macs, _ reach: Reach) {
+    static func forget(_ mac: PairedMac, _ macs: Macs, _ reach: Reach, _ push: Push) {
+        defer { push.leave(mac) } // last: it still tells the Mac, on its own
         Stores.drop(mac.id)
         reach.forget(mac.id)
         AppUpdate.shared.forget(mac: mac.id)
@@ -66,7 +72,7 @@ struct Chats: View {
             titleVisibility: .visible
         ) {
             Button("Disconnect", role: .destructive) {
-                Self.forget(mac, macs, reach)
+                Self.forget(mac, macs, reach, push)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -84,9 +90,16 @@ struct Chats: View {
             Text("Aside starts sessions in a project only in its own app on \(macs.all.count > 1 ? mac.name : "your Mac"). A session you start here won’t be in the project or know its instructions and files.")
         }
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
-        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs, reach) } }
+        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs, reach, push) } }
         .onAppear { Stores.show(store) }
-        .onChange(of: macs.tap, initial: true) { if let session = macs.takeTap(for: mac.id) { store.show(session) } }
+        .onChange(of: macs.tap, initial: true) { if let tap = macs.takeTap(for: mac.id) {
+            if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } }
+        } }
+        .alert("Can’t Open This Session", isPresented: Binding(get: { opening?.error != nil }, set: { if !$0 { opening = nil } }), presenting: opening) { failed in
+            if failed.canRetry { Button("Try Again") { Task { await open(failed.alert) } } }
+            Button("OK", role: .cancel) {}
+        } message: { failed in Text(failed.error ?? "") }
+        .sheet(isPresented: $showNotifications) { NotificationsView(push: push) }
         .onChange(of: macs.selected, initial: true) { if macs.selected == mac.id, reach.status[mac.id]?.isConnected != true { reach.check(mac.api) } }
         .task {
             await store.loadInitialDataIfNeeded()
@@ -124,6 +137,7 @@ struct Chats: View {
                 showDisconnectConfirmation = true
             },
             onMacs: { showMacs = true },
+            onNotifications: { showNotifications = true },
             switcher: MacSwitcher(macs: macs, mac: mac) { showMacs = true }
         )
     }
@@ -135,6 +149,25 @@ struct Chats: View {
         case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route)
         case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route)
         case .archived: ArchivedSessionsView(store: store)
+        }
+    }
+
+    // An alert says which session only to its own Mac, so that one is asked, and no other. Your drafts stay where they are.
+    private struct Opening { let alert: String; var error: String?; var canRetry = false }
+    private func open(_ alert: String) async {
+        opening = Opening(alert: alert)
+        do {
+            let target = try await store.api.pushOpen(alert)
+            guard opening?.alert == alert else { return }
+            opening = nil
+            if target.routine { store.routineRuns.insert(target.id) }
+            store.show(target.id)
+            await store.refreshSessions(userInitiated: false)
+        } catch {
+            guard opening?.alert == alert, !(error is CancellationError) else { return }
+            let away = (error as? ConnectionError)?.reason.status?.retries == true
+            opening?.canRetry = away
+            opening?.error = (away ? "The alert came from \(mac.name). " : "") + error.localizedDescription
         }
     }
 
@@ -495,6 +528,7 @@ private enum Stores {
         UNUserNotificationCenter.current().setBadgeCount(store.unreadCount)
     }
     static func isShown(_ store: ChatsStore) -> Bool { shown === store }
+    static func openSession(_ mac: String) -> String? { all[mac].flatMap { isShown($0) ? $0.activeDetailChatID : nil } }
     static func refresh(_ mac: String) {
         guard let store = all[mac], isShown(store) else { return } // another Mac's loads when you show it
         Task {
@@ -1226,6 +1260,7 @@ private struct SessionListView: View {
     let onNewChat: () -> Void
     let onRequestDisconnect: () -> Void
     let onMacs: () -> Void
+    let onNotifications: () -> Void
     let switcher: MacSwitcher
 
     @State private var removing: Chat?
@@ -1340,6 +1375,7 @@ private struct SessionListView: View {
                     Button("Search Memory", systemImage: "brain") { showMemory = true }
                     Button("Farside App", systemImage: "arrow.down.app") { showApp = true }
                     Button("Macs", systemImage: "macbook.and.iphone", action: onMacs)
+                    Button("Notifications", systemImage: "bell", action: onNotifications)
                     Button("Disconnect", systemImage: "macbook", role: .destructive, action: onRequestDisconnect)
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
             }
@@ -2952,6 +2988,7 @@ private enum Alerts {
         }
         if let unread { center.setBadgeCount(unread) }
         guard UIApplication.shared.applicationState != .active else { return }
+        guard PushDelegate.push?.covers(mac) != true else { return } // that Mac alerts this device itself, and by your choices
         for chat in sessions {
             guard let was = before[chat.id], was == .running || was == .queued else { continue }
             let now = ChatStatusKind(rawStatus: chat.status)

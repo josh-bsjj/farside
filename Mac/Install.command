@@ -13,6 +13,9 @@ for node in /opt/homebrew/opt/node@22/bin/node /opt/homebrew/bin/node /usr/local
     if [[ ( "$action" == install || "$action" == update ) && ( ! -x ./SidecarVideo || Video.swift -nt ./SidecarVideo ) ]]; then
       /usr/bin/swiftc -O -target arm64-apple-macos14 Video.swift -o SidecarVideo
     fi
+    if [[ "$action" == notifications && ( ! -x ./SidecarPush || Push.swift -nt ./SidecarPush ) ]]; then
+      /usr/bin/swiftc -O -target arm64-apple-macos14 Push.swift -o SidecarPush
+    fi
     # Connect from anywhere needs Rust from rustup, like the app's own build. Without it, or if this fails, the rest still installs.
     if [[ ( "$action" == install || "$action" == update ) && -x ~/.cargo/bin/cargo ]]; then
       echo "Building SidecarTunnel for Connect from anywhere (about a minute the first time)…"

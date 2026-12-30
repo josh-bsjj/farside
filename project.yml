@@ -1,6 +1,21 @@
 name: Farside
 options:
   createIntermediateGroups: true
+# "Push" is Release with the right to receive alerts from your Macs (README, "Alerts"). It needs a paid Apple Developer team and a
+# bundle ID with Push Notifications turned on. Debug and Release need neither, and know nothing of it.
+configs:
+  Debug: debug
+  Release: release
+  Push: release
+schemes:
+  Farside:
+    build: { targets: { Farside: all } }
+    run: { config: Debug }
+    archive: { config: Release }
+  Farside Push:
+    build: { targets: { Farside: all } }
+    run: { config: Push }
+    archive: { config: Push }
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -53,6 +68,9 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Resign/include/farside_resign.h
         "OTHER_LDFLAGS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/Resign/target/aarch64-apple-ios/release/libfarside_resign.a -framework Security -framework CoreFoundation -framework SystemConfiguration -framework Network -lresolv
         ENABLE_USER_SCRIPT_SANDBOXING: NO # the Rust build writes Resign/target
+      configs:
+        Push:
+          CODE_SIGN_ENTITLEMENTS: iOS/Push.entitlements
     preBuildScripts:
       - name: Build Rust re-signer
         basedOnDependencyAnalysis: false

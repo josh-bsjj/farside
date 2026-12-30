@@ -80,7 +80,7 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - **Up next** shows the next scheduled routine.
 - Tap **New session** (top right) and ask Aside anything. Choose the model, thinking effort, speed and permission (**Guard** asks before sensitive actions; **Full access** never asks, and Farside confirms it first). **Search** mode opens a web search or an address in Aside on the Mac instead.
 - Long-press a session to copy its title or ID, fork it, archive it or delete it. Home menu → **Archived** lists archived sessions; open them read-only or delete them.
-- The app icon counts unread sessions. Farside has no notifications while it is closed: a free Apple ID can't use Apple's push service.
+- The app icon counts unread sessions. By default Farside has no notifications while it is closed: a free Apple ID can't use Apple's push service. With a paid Apple Developer membership you can set up [alerts](#alerts).
 
 **iPad**
 - In landscape, and in any window wide enough, the sessions stay at the side with the open conversation next to them. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
@@ -205,6 +205,35 @@ Farside can be paired with more than one Mac, each with its own Aside. Install t
 - The icon's count, and notices while Farside is in the background, are for the Mac on screen.
 - After `Uninstall.command` and a new install, a Mac has a new certificate and shows up as another Mac. Remove the old one.
 
+### Alerts
+
+Optional, and only with a paid Apple Developer membership. Your Mac tells Apple's push service (APNs) when a session needs you, finishes or fails, and your iPhone or iPad shows it with Farside closed. There is no server in between and no open port. Without this setup nothing changes: the default build has no push right, and the Mac runs nothing extra.
+
+| Event | At first | The alert says |
+|---|---|---|
+| Approval or confirmation | On | Approval needed on your Mac. |
+| Question | On | Aside has a question for you. |
+| Secure form | On | Continue on your Mac. |
+| Task completed / failed | On | Your task is complete. / A task failed. |
+| Routine failed | On | A routine failed. |
+| Routine finished | Off | A routine finished. |
+
+Never: what you stopped yourself, temporary, private and archived sessions, subagents and side chats on their own (a request of theirs alerts for the session that started them), and answers in chat channels.
+
+**Turn it on**
+1. At developer.apple.com, turn on **Push Notifications** for Farside's bundle ID, and make an **APNs key**, best limited to that one app and to the sandbox. Keep the .p8 file safe.
+2. Build and install the **Farside Push** scheme from Xcode with your team and that bundle ID. Installed over the default build with the same bundle ID, it keeps your pairings.
+3. On each Mac, run `Update.command`, then `Notifications.command`. It asks for the key's file, its ID, your team ID, the bundle ID and the environment: `sandbox` for a build from Xcode.
+4. In Farside: ••• → **Notifications** → turn on **Alerts** for a Mac, then **Send a Test Alert**.
+
+**Turn it off:** the switch, for one Mac on one device. `Notifications.command` → `off` removes the key and every registration from that Mac; revoke the key at Apple if you no longer need it. To go back to the default build, install the **Farside** scheme. Signing a device out, or changing Aside's account, also ends its alerts.
+
+- The Mac must be awake, online and signed in. It looks every 4 seconds; Apple, Focus and your settings decide when, and whether, an alert shows. Don't rely on it for anything urgent.
+- An alert only opens a session on the Mac it came from, or says why it can't. You approve and answer on the Mac.
+- While a Mac alerts a device itself, Farside's own notices for that Mac stay quiet, so nothing comes twice.
+- `AutoRenew.command`, **Update from Mac** and Update on iPhone install the default build, which ends alerts on that device. Re-sign on iPhone with a free Apple ID can't give that right either.
+- Aside doesn't mark every request with an ID. The same question asked again within 4 seconds of your answer can go unnoticed. Tabs Aside hands to you without pausing the session don't alert.
+
 ### Which renewal do you need?
 
 | You | Use |
@@ -288,6 +317,7 @@ Double-click these in `Mac/`. They are one script that acts on its own file name
 | `Repair.command` | Restarts the helper's network listeners, for example after the VPN reconnects. Keeps the pairing. |
 | `Update.command` | Copies new helper files. Keeps the pairing, certificate and login agent. |
 | `AutoRenew.command` | Turns on auto-renew and installs the app now. |
+| `Notifications.command` | Sets up [alerts](#alerts) through Apple's push service, or removes them. |
 | `Unpair.command` | Signs out every paired device at once. |
 | `Uninstall.command` | Removes the helper, its login agent and its Keychain identity. |
 
@@ -299,6 +329,7 @@ To turn off auto-renew: `node Mac/refresh.mjs uninstall`. `Uninstall.command` al
 
 - The helper answers on port 47518 on private networks (`10.x`, `172.16–31.x`, `192.168.x`, the Personal Hotspot’s `172.20.10.x`, Tailscale `100.64–127.x`), and launchd advertises it there as `_farside._tcp`. Public addresses are dropped before TLS starts. Cafe, hotel and office Wi-Fi are private networks too: devices there can see and reach the port, and could keep it busy, but every request needs a paired device’s 256-bit access token (or, for pairing, the code on your screen) over TLS with the pinned certificate. To stay off shared Wi-Fi, choose only Tailscale in `Install.command`.
 - **Connect from Anywhere** is off until you turn it on. The phone and the Mac then make a key each and exchange the public halves over their existing connection. Each device has a `SidecarTunnel` of its own, which accepts only that device's key, passes its bytes to the helper on this Mac and nowhere else, and asks the router for nothing. The certificate check and the access token work as on Wi-Fi, inside iroh's own end-to-end encryption. A relay sees both IP addresses, times and sizes; iroh's public directory lists which relay reaches the Mac's key. Someone who learns that key can find the Mac's network addresses, but can't connect. Pairing and turning it on work only on a private network. `Devices.command`, `Unpair.command` and the switch end it within seconds; pairing the same device again replaces its old way in.
+- **Alerts** are off unless you set them up. Apple sees one of the fixed sentences above, your app's bundle ID, the device's push token, when it was sent, and random-looking values: one for the Mac, one that groups a session's alerts, and one that replaces a repeated alert. Apple can tell that two alerts belong to the same session (a stable code per session, device and Mac), though not which session or what it says. Never a title, text, name, path or address. The signing key is in the Mac's Keychain, reaches the watcher through a pipe, and is in no file, log or argument. A device's push token is in `pairing.json`, readable only by you, and goes when that device is signed out. The app doesn't store it. The watcher opens Aside's database read-only and keeps IDs and times, never text.
 - TLS 1.3 with a self-signed certificate. The phone pins its SHA-256 fingerprint. The private key lives in the Mac Keychain.
 - Pairing uses a one-time code that ends after three minutes. The phone then holds an access token in its Keychain, only on this device. The Mac stores only its hash. Up to 8 devices can be paired, each with a token of its own. The app sends the Mac a random ID and the device's name, so `Devices.command` can list it and pairing the same device again replaces its old token; neither gives access.
 - Every action that changes something carries a one-time nonce. The helper remembers each device's last 256, so a replayed recent request does nothing.
@@ -322,6 +353,7 @@ Farside/
 │   ├── MacSwitcher.swift the Mac menu, the Macs screen, one Mac's connection
 │   ├── Reach.swift       how each Mac is reached: network, rules, status, tries
 │   ├── Chats.swift       session list, conversation, composer, model picker
+│   ├── Push.swift        alerts, with PushView.swift (the Notifications screen)
 │   ├── Projects.swift    projects by ID, with ProjectsView.swift
 │   ├── Extras.swift      outputs, links, routines, memory search
 │   ├── AppUpdates.swift  the Farside App screen: signing, updates
@@ -335,6 +367,8 @@ Farside/
 ├── Mac/            helper and setup
 │   ├── bridge.mjs        HTTPS server (launchd socket activation)
 │   ├── devices.mjs       the paired devices: add, remove, one change at a time
+│   ├── push.mjs          alerts: who wants which, and sending them to Apple
+│   ├── watch.mjs         alerts: notices what happens in Aside (its own login agent)
 │   ├── aside.mjs         actions, through the aside CLI
 │   ├── catalog.mjs       read-only reads of Aside's SQLite and files
 │   ├── video.mjs         live video: films a tab and sends it to the phone
@@ -353,7 +387,7 @@ Farside/
 └── project.yml     XcodeGen spec for Farside.xcodeproj
 ```
 
-- Run the tests: `node --test Tests/*.test.mjs`. Also `sh Tests/activation.test.sh`, `sh Tests/brand.test.sh`, and `cargo test --release -- --ignored` in `Resign/Tunnel/` (it goes through iroh's relays).
+- Run the tests: `node --test Tests/*.test.mjs`. Also `sh Tests/activation.test.sh`, `sh Tests/pushkey.test.sh`, `sh Tests/brand.test.sh`, and `cargo test --release -- --ignored` in `Resign/Tunnel/` (it goes through iroh's relays).
 - After you change `project.yml`, run `xcodegen generate`.
 - In the iOS Simulator (Debug), the welcome screen has **Preview sample chats**. It uses data that lives only in memory, so you can work on the UI without a Mac connection.
 - Simulator builds leave the Rust library out. To try Connect from Anywhere there, run `cargo build --release --lib --target aarch64-apple-ios-sim` in `Resign/Tunnel/`, then build with `SWIFT_ACTIVE_COMPILATION_CONDITIONS="DEBUG TUNNEL"` and `OTHER_LDFLAGS="Resign/Tunnel/target/aarch64-apple-ios-sim/release/libfarside_tunnel.a -framework Security -framework SystemConfiguration -framework Network -lresolv"`.

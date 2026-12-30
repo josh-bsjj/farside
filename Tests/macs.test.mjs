@@ -13,7 +13,7 @@ test('one device, two Macs: migration in place, and nothing of one ever reaches 
   const dir = mkdtempSync(join(tmpdir(), 'sidecar-macs-')), hosts = ['127.0.0.1'], got = { A:[], B:[] }, setups = [];
   t.after(() => rmSync(dir, { recursive:true }));
   const binary = join(dir, 'macs');
-  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Macs.swift', 'iOS/Projects.swift', 'iOS/Reach.swift', 'Tests/MacsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
+  execFileSync('swiftc', ['iOS/API.swift', 'iOS/Macs.swift', 'iOS/Projects.swift', 'iOS/Push.swift', 'iOS/Reach.swift', 'Tests/MacsClient.swift', '-o', binary], { stdio:['ignore', 'ignore', 'inherit'] });
   for (const name of ['A', 'B']) {
     const pem = identity(hosts), file = join(dir, name + '.json'), pin = new X509Certificate(pem).fingerprint256.replaceAll(':', '').toLowerCase();
     const { code } = invite(file, hosts, pin, name);

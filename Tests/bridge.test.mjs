@@ -190,7 +190,7 @@ test('real Swift client, TLS pin, one-use QR, model, history and actions on loop
   const dir = mkdtempSync(join(tmpdir(),'sidecar-test-'));
   t.after(() => rmSync(dir, { recursive:true }));
   const binary = join(dir,'client');
-  execFileSync('swiftc',['iOS/API.swift','iOS/Projects.swift','iOS/Reach.swift','Tests/Client.swift','-o',binary]);
+  execFileSync('swiftc',['iOS/API.swift','iOS/Macs.swift','iOS/Projects.swift','iOS/Push.swift','iOS/Reach.swift','Tests/Client.swift','-o',binary]);
   const calls = [];
   const hosts = ['127.0.0.1'];
   const file = join(dir, 'pairing.json');
@@ -504,7 +504,7 @@ test('offline upgrade keeps pairing, binary, and agent unchanged', t => {
   for (const path of [dir, pkg, join(home,'Library/LaunchAgents')]) mkdirSync(path, {recursive:true});
   const keep = [join(dir,'pairing.json'),join(dir,'SidecarHost'),agent];
   for (const path of keep) writeFileSync(path,'keep');
-  const files = ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','refresh.mjs','remote.mjs','video.mjs'], programs = ['SidecarBrowse','SidecarVideo'];
+  const files = ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','push.mjs','watch.mjs','refresh.mjs','remote.mjs','video.mjs'], programs = ['SidecarBrowse','SidecarVideo'];
   for (const name of [...files,'setup.mjs']) copyFileSync(join('Mac',name),join(pkg,name));
   for (const name of programs) writeFileSync(join(pkg,name),'fixture',{mode:0o700});
   execFileSync(process.execPath, [join(pkg,'setup.mjs'),'update'], {env:{HOME:home}});
@@ -1137,7 +1137,7 @@ test('Update, Devices and Unpair keep, remove one, and remove all', t => {
   const pkg = join(home,'package'), dir = join(home,'Library/Application Support/SidecarChat'), file = join(dir,'pairing.json');
   for (const path of [dir, pkg, join(home,'Library/LaunchAgents')]) mkdirSync(path, {recursive:true});
   for (const path of [join(dir,'SidecarHost'),join(home,'Library/LaunchAgents/local.sidecar.chat.mac.plist')]) writeFileSync(path,'keep');
-  for (const name of ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','refresh.mjs','remote.mjs','video.mjs','setup.mjs']) copyFileSync(join('Mac',name),join(pkg,name));
+  for (const name of ['aside.mjs','bridge.mjs','catalog.mjs','devices.mjs','push.mjs','watch.mjs','refresh.mjs','remote.mjs','video.mjs','setup.mjs']) copyFileSync(join('Mac',name),join(pkg,name));
   for (const name of ['SidecarBrowse','SidecarVideo']) writeFileSync(join(pkg,name),'fixture',{mode:0o700});
   const run = (...args) => execFileSync(process.execPath, [join(pkg,'setup.mjs'),...args], {env:{HOME:home}, encoding:'utf8', input:''});
   const old = {hosts:['10.0.0.2'],pin:'p',account:'a',code:null,until:0,access:'hash',seen:['n']};
