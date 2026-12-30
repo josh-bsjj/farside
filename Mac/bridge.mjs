@@ -7,7 +7,7 @@ import { closeSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { accountKey, connect, Problem } from './aside.mjs';
-import { add, label, load, phoneID, removeAll, trimOlder, update } from './devices.mjs';
+import { add, dropOlder, label, load, phoneID, removeAll, trimOlder, update } from './devices.mjs';
 import { request, status } from './refresh.mjs';
 import { sync, turnOff, turnOn } from './remote.mjs';
 import { next, running, stop } from './video.mjs';
@@ -140,6 +140,7 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
           return { device:add(now, access, name, phone) };
         });
         if (!old) return reply(401, {});
+        if (old.device) dropOlder(file, old.device.access); // the older helper's copy has its token
         if (old.device?.remote) remote.off(file, old.device.id); // its old way in
         return reply(200, { access });
       }

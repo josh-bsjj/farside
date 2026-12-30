@@ -910,6 +910,23 @@ test('an older helper\'s pairing becomes the first device in place: same token, 
   assert.deepEqual([[...fake.jobs.keys()], existsSync(join(dir,'tunnels',id + '.json')), existsSync(file + '.single')], [[], false, false], 'nothing of a removed device is left');
 });
 
+test('pairing the same device again takes its replaced token out of the kept older file too', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-repair-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']), {createHash} = await import('node:crypto');
+  const token = 'old-token', hash = createHash('sha256').update(token).digest('hex'), install = randomUUID();
+  writeFileSync(file, JSON.stringify({hosts:['127.0.0.1'],pin:'fixture',account:'demo',code:null,until:0,access:hash,seen:[],remote:{key:'ef'.repeat(32),id:'12'.repeat(32),phone:'ab'.repeat(32)}}));
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async ({action}) => action, 5000, {on:() => ({}), off:() => {}});
+  t.after(server.close);
+  const call = caller(server, pem);
+  await call('/chat',token,{action:'stop',nonce:randomUUID()},{'X-Farside-Device':install});
+  assert.ok(existsSync(file + '.single'), 'kept for going back');
+  const fresh = (await call('/pair',invite(file,['127.0.0.1'],'fixture','demo').code,{},{'X-Farside-Device':install})).data.access;
+  assert.ok(!existsSync(file + '.single'), 'the replaced token and key are not kept');
+  assert.equal((await call('/chat',token)).status, 401);
+  assert.equal((await call('/chat',fresh)).status, 200);
+});
+
 // One request to a helper on loopback.
 function caller(server, pem) {
   return (path, secret, input = {action:'sessions'}, headers = {}) => new Promise((resolve,reject) => {
