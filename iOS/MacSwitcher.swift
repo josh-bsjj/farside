@@ -165,8 +165,8 @@ struct MacDetail: View {
                     Text("Connect from Anywhere").tag(RouteRules.Way?.some(.anywhere))
                 }
             } header: { Text("Ways to this Mac") } footer: {
-                Text(Remote.isOn(mac.id) ? "For this Mac only. When you shut out the local network or VPNs, Farside sends nothing over a connection it can’t tell."
-                     : "For this Mac only. Connect from Anywhere is off: turn it on under ••• → Farside App. When you shut out the local network or VPNs, Farside sends nothing over a connection it can’t tell.")
+                Text(Remote.isOn(mac.id) ? "For this Mac only. When you shut out the local network or VPNs, nothing of yours is sent over a connection it can’t tell, except one check, inside the pinned, encrypted connection, that the Mac answers."
+                     : "For this Mac only. Connect from Anywhere is off: turn it on under ••• → Farside App. When you shut out the local network or VPNs, nothing of yours is sent over a connection it can’t tell, except one check, inside the pinned, encrypted connection, that the Mac answers.")
             }
             .tint(.signal)
             Section {

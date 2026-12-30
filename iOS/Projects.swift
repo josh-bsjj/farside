@@ -68,6 +68,11 @@ struct ProjectList: Equatable {
         case .project(let id): chat.projectKey == id
         }
     }
+    /// Whether to ask the Mac for its list now. After a failure, or from an older helper, only once a session carries an ID: then the helper is new, and a name can move to its ID.
+    static func needsFetch(_ projects: [Project]?, failed: Bool, sessions: [Chat]) -> Bool {
+        guard let list = projects else { return !failed || sessions.contains { $0.projectID != nil } }
+        return sessions.contains { chat in chat.projectID != nil && !list.contains { $0.id == chat.projectID && $0.name == chat.project } }
+    }
     /// The same project once a newer helper sends IDs: a name chosen before finds its ID, when only one project has it.
     func upgraded(_ scope: Scope) -> Scope {
         guard isComplete, case .project(let id) = scope, id.hasPrefix("name:"), !items.contains(where: { $0.id == id }) else { return scope }
