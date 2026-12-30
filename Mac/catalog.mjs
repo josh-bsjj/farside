@@ -984,12 +984,14 @@ export function listed(root) {
   } catch { return undefined; } finally { db?.close(); }
 }
 
-// The sessions a phone may open, for finding the one an alert was about (Mac/push.mjs). IDs only.
+// The sessions an alert can be about, for finding the one it was (Mac/push.mjs): what Mac/watch.mjs alerts for, so no child or temporary
+// ones. IDs only.
 export function openable(root) {
   const db = open(join(root, 'state.db'));
   try {
     return db?.prepare(`SELECT id, CASE WHEN json_valid(trigger) THEN json_extract(trigger, '$.type') END LIKE '%routine%' AS routine
-      FROM sessions WHERE incognito = 0 AND archived_at IS NULL`).all().filter(s => validId(s.id)).map(s => ({ id: s.id, routine: !!s.routine })) ?? [];
+      FROM sessions WHERE incognito = 0 AND ephemeral = 0 AND archived_at IS NULL
+      AND (parent_id IS NULL OR CASE WHEN json_valid(trigger) THEN json_extract(trigger, '$.type') END LIKE '%routine%')`).all().filter(s => validId(s.id)).map(s => ({ id: s.id, routine: !!s.routine })) ?? [];
   } finally { db?.close(); }
 }
 
