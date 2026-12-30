@@ -228,7 +228,7 @@ async function notifications(mode) {
     pem.fill(0);
     writePrivate(settings, { team, key, topics:{ [topic]:[environment] } });
     syncWatcher(config, pushAgent, true);
-    console.log('Set up. In Farside, turn alerts on under ••• > Notifications. You can delete the .p8 file here once you keep a copy somewhere safe.');
+    console.log('Set up. In Farside, turn alerts on under Settings > Notifications. You can delete the .p8 file here once you keep a copy somewhere safe.');
   } finally { term.close(); }
 }
 const signerOf = pem => { const k = createPrivateKey(pem); if (k.asymmetricKeyType !== 'ec' || k.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error(); };

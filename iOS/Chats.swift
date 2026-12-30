@@ -16,10 +16,9 @@ struct Chats: View {
     @State private var store: ChatsStore
     @State private var searchText = ""
     @State private var listing = Listing()
-    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var room: CGFloat = 0   // what the Sessions tab has, beside the sidebar
     @State private var showDisconnectConfirmation = false
-    @State private var showMacs = false
-    @State private var showNotifications = false
+    @Environment(Navigation.self) private var navigation
     @State private var opening: Opening?
     @Environment(Reach.self) private var reach
     @Environment(Push.self) private var push
@@ -47,24 +46,27 @@ struct Chats: View {
     }
 
     var body: some View {
-        // Regular width is an iPad, or a wide enough window on one: the iPhone app is portrait only. The list and the open
-        // conversation are side by side there. What is open is in the store, so it stays when a window changes width.
-        Group {
-            if width == .regular {
-                NavigationSplitView(columnVisibility: $columns) {
-                    list.navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
-                } detail: {
-                    NavigationStack(path: $store.path) { NothingOpen(store: store).navigationDestination(for: ChatRoute.self, destination: screen) }
-                }
-                .navigationSplitViewStyle(.balanced)
-            } else {
-                NavigationStack(path: $store.path) { list.navigationDestination(for: ChatRoute.self, destination: screen) }
+        // The system decides what the tabs look like: a bar at the bottom of an iPhone or a narrow window, a sidebar you can
+        // close on an iPad. Every tab is this Mac's: another Mac makes all of them anew.
+        @Bindable var navigation = navigation
+        TabView(selection: $navigation.tab) {
+            Tab("Sessions", systemImage: "bubble.left.and.bubble.right", value: Navigation.Tab.sessions) { sessions }
+            Tab("Routines", systemImage: "clock.arrow.circlepath", value: Navigation.Tab.routines) {
+                Routines(api: store.api) { run in
+                    store.routineRuns.insert(run)
+                    store.show(run)
+                    navigation.tab = .sessions
+                }.environment(\.place, .tab)
+            }
+            Tab("Memory", systemImage: "brain", value: Navigation.Tab.memory) { MemorySearch(api: store.api).environment(\.place, .tab) }
+            Tab("Settings", systemImage: "gearshape", value: Navigation.Tab.settings) {
+                SettingsView(macs: macs, mac: mac, push: push, remove: { Self.forget($0, macs, reach, push) },
+                             disconnect: { showDisconnectConfirmation = true }, navigation: navigation)
             }
         }
-        .onChange(of: width, initial: true) {
-            store.sideBySide = width == .regular
-            columns = .all // a window that was narrow comes back with its list
-        }
+        .tabViewStyle(.sidebarAdaptable)
+        .defaultAdaptableTabBarPlacement(.sidebar)
+        .onChange(of: isSideBySide, initial: true) { store.sideBySide = isSideBySide }
         .tint(Color.ink)
         .confirmationDialog(
             macs.all.count > 1 ? "Disconnect from \(mac.name)?" : "Disconnect from Mac?",
@@ -90,16 +92,16 @@ struct Chats: View {
             Text("Aside starts sessions in a project only in its own app on \(macs.all.count > 1 ? mac.name : "your Mac"). A session you start here won’t be in the project or know its instructions and files.")
         }
         .environment(\.macName, macs.all.count > 1 ? mac.name : nil)
-        .sheet(isPresented: $showMacs) { MacsView(macs: macs) { Self.forget($0, macs, reach, push) } }
         .onAppear { Stores.show(store) }
         .onChange(of: macs.tap, initial: true) { if let tap = macs.takeTap(for: mac.id) {
+            navigation.closeSheets() // or the session stays behind one
+            navigation.tab = .sessions
             if let session = tap.session { store.show(session) } else if let alert = tap.alert { Task { await open(alert) } }
         } }
         .alert("Can’t Open This Session", isPresented: Binding(get: { opening?.error != nil }, set: { if !$0 { opening = nil } }), presenting: opening) { failed in
             if failed.canRetry { Button("Try Again") { Task { await open(failed.alert) } } }
             Button("OK", role: .cancel) {}
         } message: { failed in Text(failed.error ?? "") }
-        .sheet(isPresented: $showNotifications) { NotificationsView(push: push) }
         .onChange(of: macs.selected, initial: true) { if macs.selected == mac.id, reach.status[mac.id]?.isConnected != true { reach.check(mac.api) } }
         .task {
             await store.loadInitialDataIfNeeded()
@@ -125,6 +127,24 @@ struct Chats: View {
         }
     }
 
+    // The list next to the open conversation needs regular width and room for both: an open sidebar can take it. What is open
+    // is in the store, so it stays when that changes. Two columns, not a split view: that would bring a second sidebar.
+    private var isSideBySide: Bool { width == .regular && (room == 0 || room >= 680) }
+    private var sessions: some View {
+        Group {
+            if isSideBySide {
+                HStack(spacing: 0) {
+                    NavigationStack { list }.frame(width: min(360, max(300, room * 0.38)))
+                    Divider().ignoresSafeArea()
+                    NavigationStack(path: $store.path) { NothingOpen(store: store).navigationDestination(for: ChatRoute.self, destination: screen) }
+                }
+            } else {
+                NavigationStack(path: $store.path) { list.navigationDestination(for: ChatRoute.self, destination: screen) }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
+    }
+
     private var list: some View {
         SessionListView(
             store: store,
@@ -133,12 +153,7 @@ struct Chats: View {
             onNewChat: {
                 store.askNewChat()
             },
-            onRequestDisconnect: {
-                showDisconnectConfirmation = true
-            },
-            onMacs: { showMacs = true },
-            onNotifications: { showNotifications = true },
-            switcher: MacSwitcher(macs: macs, mac: mac) { showMacs = true }
+            switcher: MacSwitcher(macs: macs, mac: mac) { navigation.open(.macs) }
         )
     }
 
@@ -146,8 +161,9 @@ struct Chats: View {
     // position or its live pictures.
     @ViewBuilder private func screen(_ route: ChatRoute) -> some View {
         switch route {
-        case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route)
-        case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route)
+        // A conversation has the whole screen: the bar at the bottom comes back with the list. Beside a sidebar there is none.
+        case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route).toolbarVisibility(width == .regular ? .automatic : .hidden, for: .tabBar)
+        case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route).toolbarVisibility(width == .regular ? .automatic : .hidden, for: .tabBar)
         case .archived: ArchivedSessionsView(store: store)
         }
     }
@@ -1258,23 +1274,18 @@ private struct SessionListView: View {
     @Binding var searchText: String
     @Binding var listing: Listing
     let onNewChat: () -> Void
-    let onRequestDisconnect: () -> Void
-    let onMacs: () -> Void
-    let onNotifications: () -> Void
     let switcher: MacSwitcher
+    @Environment(Navigation.self) private var navigation
 
     @State private var removing: Chat?
     @State private var permanent = false
     @State private var pendingRemoval = Set<String>()
     @State private var problem: String?
-    @State private var showRoutines = false
     @State private var showProjects = false
     @Environment(\.macName) private var macName
     @State private var showTabs = false
-    @State private var showApp = false
     @State private var hideSigning = false
     @Environment(\.dynamicTypeSize) private var size
-    @State private var showMemory = false
     @State private var pastArt = false
     @State private var pulling = false
 
@@ -1365,21 +1376,14 @@ private struct SessionListView: View {
         .navigationTitle(pastArt ? "Sessions" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) { switcher }
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshSessions(userInitiated: true) } }
                     Button("Projects", systemImage: "folder") { showProjects = true }
-                    Button("Routines", systemImage: "clock.arrow.circlepath") { showRoutines = true }
                     Button("Watch a Tab", systemImage: "play.rectangle") { showTabs = true }
                     Button("Archived", systemImage: "archivebox") { store.open(.archived) }
-                    Button("Search Memory", systemImage: "brain") { showMemory = true }
-                    Button("Farside App", systemImage: "arrow.down.app") { showApp = true }
-                    Button("Macs", systemImage: "macbook.and.iphone", action: onMacs)
-                    Button("Notifications", systemImage: "bell", action: onNotifications)
-                    Button("Disconnect", systemImage: "macbook", role: .destructive, action: onRequestDisconnect)
                 } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 Button("New session", systemImage: "square.and.pencil", action: onNewChat).keyboardShortcut("n")
             }
         }
@@ -1404,15 +1408,10 @@ private struct SessionListView: View {
                 try? await Task.sleep(for: .seconds(min(600, max(30, due + 30))))
             }
         }
-        .sheet(isPresented: $showRoutines) {
-            Routines(api: store.api) { id in store.routineRuns.insert(id); store.open(.chat(id)) }
-        }
         .sheet(isPresented: $showProjects) {
-            ProjectsView(list: projects, scope: store.scope, macName: macName, problem: store.projectsError, load: { await store.refreshProjects() }) { store.scope = $0 }
+            ProjectsView(list: projects, scope: store.scope, macName: macName, problem: store.projectsError, load: { await store.refreshProjects() }) { store.scope = $0 }.makesWay()
         }
         .sheet(isPresented: $showTabs) { MacTabs(api: store.api) }
-        .sheet(isPresented: $showApp) { AppUpdates(api: store.api) }
-        .sheet(isPresented: $showMemory) { MemorySearch(api: store.api) }
         .alert(permanent ? "Delete session permanently?" : "Archive session?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { session in
@@ -1447,7 +1446,6 @@ private struct SessionListView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }.padding(.top, -6)
-            switcher.padding(.bottom, -10)
         }
     }
 
@@ -1506,7 +1504,7 @@ private struct SessionListView: View {
     @ViewBuilder private var rows: some View {
         // A published update, found by the hourly check: one tap away, from anywhere.
         if let update = AppUpdate.shared.available, AppUpdate.shared.progress == nil {
-            Button { showApp = true } label: {
+            Button { navigation.open(.app) } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.down.app.fill").foregroundStyle(Color.activity)
                     Text("Farside \(update.version) is ready").font(.subheadline.weight(.semibold))
@@ -1521,7 +1519,7 @@ private struct SessionListView: View {
         }
         if Signing.endingSoon, !hideSigning, let expires = Signing.expires {
             ErrorBanner(message: "Farside stops opening \(expires.formatted(.relative(presentation: .named))) unless your Mac renews it.",
-                        actionTitle: "Details", onAction: { showApp = true }, onDismiss: { hideSigning = true })
+                        actionTitle: "Details", onAction: { navigation.open(.app) }, onDismiss: { hideSigning = true })
         }
         if let error = problem ?? store.sessionsError ?? store.backgroundSyncIssue {
             ErrorBanner(message: error, actionTitle: "Refresh", onAction: {
@@ -1549,7 +1547,7 @@ private struct SessionListView: View {
         }
         if let routine = nextRoutine, term.isEmpty, filter == "All", store.scope == .all,
            routine.nextRunAt.flatMap(DateHelper.date).map({ $0 > .now }) ?? false {
-            Button { showRoutines = true } label: {
+            Button { navigation.tab = .routines } label: {
                 // Stacked at accessibility sizes, like the session rows, so the name stays readable.
                 let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
                 layout {
@@ -2027,7 +2025,7 @@ private struct TaskComposer: View {
         }
         .onAppear { if draft.picksModel { draft.picksModel = false; models = true } }
         .onDisappear { preflight?.cancel(); preflight = nil; checking = false }
-        .sheet(isPresented: $models) { ModelPickerSheet(store: store, selection: $draft.modelSelection) }
+        .sheet(isPresented: $models) { ModelPickerSheet(store: store, selection: $draft.modelSelection).makesWay() }
         .sheet(isPresented: $tabs) { MacTabs(api: store.api) { draft.promptText.addReference($0) } }
         .alert("Give this session full access?", isPresented: $confirmFullAccess) {
             Button("Full access", role: .destructive) { draft.fullAccess = true }
@@ -2728,9 +2726,9 @@ private struct ChatDetailView: View {
             MacTabs(api: store.api) { tab in composerTextBinding.wrappedValue.addReference(tab) }
         }
         .sheet(isPresented: $showExtras) {
-            TaskExtras(api: store.api, chatID: chatID, messages: messages.map(\.text))
+            TaskExtras(api: store.api, chatID: chatID, messages: messages.map(\.text)).makesWay()
         }
-        .sheet(item: $openStep) { step in StepDetailSheet(api: store.api, chatID: chatID, step: step) }
+        .sheet(item: $openStep) { step in StepDetailSheet(api: store.api, chatID: chatID, step: step).makesWay() }
         .confirmationDialog(removing == true ? "Delete this session?" : "Archive this session?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
@@ -3586,7 +3584,7 @@ private struct AddContext: View {
                     } catch where !Task.isCancelled { skillsError = error.localizedDescription }
                     catch {}
                 }
-            }.tint(Color.ink)
+            }.tint(Color.ink).makesWay()
         }
     }
 }

@@ -7,14 +7,16 @@ import UserNotifications
     @State private var macs: Macs
     @State private var reach: Reach
     @State private var push: Push
+    @State private var navigation: Navigation
+    @State private var sayLost = false
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var delegate
     private let taps: Taps
     @Environment(\.scenePhase) private var phase
     init() {
         Remote.prepare()
         (ThisDevice.id, ThisDevice.name) = (DeviceID.load(), UIDevice.current.name)
-        let macs = Macs(), reach = Reach(), push = Push(macs: macs, ways: .system), taps = Taps(macs)
-        (_macs, _reach, _push, self.taps) = (State(initialValue: macs), State(initialValue: reach), State(initialValue: push), taps)
+        let macs = Macs(), reach = Reach(), push = Push(macs: macs, ways: .system), navigation = Navigation(), taps = Taps(macs, navigation)
+        (_macs, _reach, _push, _navigation, self.taps) = (State(initialValue: macs), State(initialValue: reach), State(initialValue: push), State(initialValue: navigation), taps)
         PushDelegate.push = push
         reach.returned = { mac in Chats.returned(mac); Task { await push.sync(mac) } } // what it doesn't know yet
         UNUserNotificationCenter.current().delegate = taps // before the launch ends, or a tap that starts the app is lost
@@ -34,15 +36,20 @@ import UserNotifications
                     Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
-                .environment(reach).environment(push)
+                .modifier(ResignQuestions())
+                .environment(reach).environment(push).environment(navigation)
                 .task { await push.readAccess(); push.start() } // each launch: Apple may have a new token
                 .alert("Not Saved", isPresented: Binding(get: { macs.unsaved != nil }, set: { if !$0 { macs.unsaved = nil } }), presenting: macs.unsaved) { _ in
                     Button("OK", role: .cancel) {}
                 } message: { Text($0) }
-                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
+                .task(id: macs.tapLost) {
+                    sayLost = false
+                    if macs.tapLost { navigation.closeSheets(); await navigation.uncovered(); sayLost = !Task.isCancelled }
+                }
+                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { sayLost && macs.tapLost }, set: { macs.tapLost = $0 })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
-                .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected) }
+                .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected); navigation.settings = [] } // Settings shows the new Mac's
                 .onChange(of: phase, initial: true) { // also at launch: iOS can start the app already active
                     cover(phase == .background); Remote.phase(phase)
                     if phase == .active, macs.problem != nil { macs.load() }
@@ -61,7 +68,8 @@ import UserNotifications
 // app and that Mac can tell (Push.swift).
 private final class Taps: NSObject, UNUserNotificationCenterDelegate {
     private let macs: Macs
-    init(_ macs: Macs) { self.macs = macs }
+    private let navigation: Navigation
+    init(_ macs: Macs, _ navigation: Navigation) { (self.macs, self.navigation) = (macs, navigation) }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
@@ -75,12 +83,12 @@ private final class Taps: NSObject, UNUserNotificationCenterDelegate {
         await macs.follow(Tap(mac: mac, session: session))
     }
 
-    // While Farside is on screen: an alert shows unless you are looking at that very session. Its own notices never did.
+    // While Farside is on screen: an alert shows unless you are looking at that very session, on the Sessions tab. Its own notices never did.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         guard let alert = PushAlert(notification.request.content.userInfo) else { return [] }
         return await MainActor.run {
             let shown = macs.selected
-            let inView = UIApplication.shared.applicationState == .active && alert.isInView(macs: macs.all, shown: shown, session: shown.flatMap(Chats.openSession))
+            let inView = UIApplication.shared.applicationState == .active && alert.isInView(macs: macs.all, shown: shown, session: shown.flatMap(Chats.openSession), onSessions: navigation.tab == .sessions)
             return inView ? [] : [.banner, .list, .sound]
         }
     }

@@ -18,6 +18,7 @@ enum Signing {
 struct AppUpdates: View {
     let api: API
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.place) private var place
     @State private var status: AppStatus?
     @State private var error: String?
     @State private var asked = false
@@ -30,7 +31,7 @@ struct AppUpdates: View {
     private var running: Bool { status?.running == true || asked }
 
     var body: some View {
-        NavigationStack {
+        ScreenStack {
             List {
                 // The 1.0 identity: Signature over Afterglow, as a compact dark card that reads the same in both modes.
                 Section {
@@ -125,9 +126,8 @@ struct AppUpdates: View {
             }
             .refreshable { await load() }
             .navigationTitle("Farside App").navigationBarTitleDisplayMode(.inline)
-            // Closing mid re-sign would strand it waiting on a 2FA or revoke prompt this screen shows.
-            .toolbar { Button("Done") { dismiss() }.disabled(resigner.stage != nil || cloud.progress != nil) }
-            .interactiveDismissDisabled(resigner.stage != nil || cloud.progress != nil)
+            // You can leave while it re-signs: its questions come wherever you are (ResignQuestions).
+            .toolbar { if place == .sheet { Button("Done") { dismiss() } } }
         }
         .tint(Color.ink)
         .task { await cloud.refresh(api: api, force: true) }

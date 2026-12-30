@@ -200,6 +200,7 @@ private struct PhotoViewer: View {
             guard let data = try? await fetch(), !Task.isCancelled else { return }
             full = await Task.detached { try? PhotoCodec.decode(data, edge: 3072) }.value
         }
+        .makesWay()
     }
 }
 
