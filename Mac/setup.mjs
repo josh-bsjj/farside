@@ -5,7 +5,7 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { connect as tlsConnect } from 'node:tls';
 import { createInterface } from 'node:readline/promises';
-import { accountKey, Problem } from './aside.mjs';
+import { accountKey, photoFolders, Problem } from './aside.mjs';
 import { identity, invite, kind, onlyTailscale, revoke } from './bridge.mjs';
 import { restart, save, turnOff } from './remote.mjs';
 
@@ -191,8 +191,14 @@ async function main(action,mode) {
   if (existsSync(config)) turnOff(config); // so does Connect from anywhere
   const remover = existsSync(host) ? host : join(import.meta.dirname, 'SidecarHost');
   if (existsSync(remover)) run(remover,['remove']);
+  // Photos sent from the phone are in Downloads (Mac/aside.mjs), once one was saved there. Looked up before the folder goes.
+  const photos = existsSync(join(dir, 'photos-in-downloads')) && photoFolders(home).folder;
   const paths = [dir,plist].filter(p=>existsSync(p));
   if (paths.length) run('/usr/bin/trash',paths);
+  if (photos && existsSync(photos)) {
+    try { run('/usr/bin/trash',[photos]); }
+    catch { console.log('Couldn’t move Downloads/Farside Photos to the Trash. Delete that folder yourself.'); }
+  }
   console.log('Removed the Farside listener, login agent and Keychain identity.');
 }
 
