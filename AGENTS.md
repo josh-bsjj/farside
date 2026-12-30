@@ -55,9 +55,11 @@ for t in Tests/*.test.sh; do sh "$t"; done
 - The tests are safe next to a live helper: they use a temporary home folder, port 47519, a stand-in for Apple's push service, and fake launchd jobs. Keep it that way:
   - **launchd and the Keychain ignore `HOME`.** A fake home folder does not protect the real login agents. Where code that starts or stops a login agent takes a `jobs` argument, tests always pass a fake one. Never let a test reach the default.
   - Port 47518 belongs to the installed helper. The Swift test clients read `FARSIDE_TEST_PORT`.
+  - To test code that calls `launchctl`, point `FARSIDE_LAUNCHCTL` at a script that records its arguments, where the code reads that variable. Never let a test call the real one.
 - Each `*Client.swift` is compiled with a fixed list of `iOS/` files, written out in the `.test.mjs` that runs it. If one of those files starts to need another, add it to every list.
 - Nothing tests the SwiftUI views. For a change in `iOS/Chats.swift` and other views, build, and say what you could not check.
 - Auto-renew runs only `Tests/*.test.mjs` before it installs. A flaky test there blocks renewals, so no sleeps that decide a result.
+- A few tests depend on timing and can fail while the Mac is busy with other builds. Run that file again by itself before you believe the failure. Don't stop processes you didn't start to quiet the Mac down.
 - Write the test first and see it fail. A test that still passes with the fix taken out proves nothing; several such tests were found in review.
 
 ## Release, and how code reaches devices
@@ -76,7 +78,8 @@ for t in Tests/*.test.sh; do sh "$t"; done
 - Aside's databases are opened read-only. Farside only uses the `aside` CLI and never works around its sign-in.
 - No secret in a log, an error text, an argument or an environment variable. Keys go through a pipe into the Keychain.
 - Once `Mac/devices.mjs` exists, `pairing.json` changes only through its `update()` (a file lock across processes). Never call `update()` inside another `update()`.
-- Where the app knows several Macs, everything kept for a Mac is filed under its certificate fingerprint and must be deleted with it. Never read "the current Mac" at the moment of sending.
+- Where the app knows several Macs, everything kept for a Mac is filed under its certificate fingerprint and must be deleted with it, delivered notifications included. Never read "the current Mac" at the moment of sending.
+- Every way a device loses its access (removed, replaced by pairing again, another Aside account) must also end its tunnel, its key files, its alerts and the kept copy of an older pairing file. A new way needs all of these.
 - What goes to Apple for an alert is one of a few fixed sentences. No title, text, app name or session ID.
 
 ## Style
@@ -85,7 +88,8 @@ for t in Tests/*.test.sh; do sh "$t"; done
 - Comments say why, not what. `ponytail:` marks a known shortcut and what would replace it.
 - Dense code with long lines is the house style. Match the file you are in. No new dependencies.
 - Commit subjects are a plain sentence without a prefix: "Say so when Aside isn't open on the Mac".
-- Update the README where a sentence becomes false. It is the only documentation.
+- Update the README where a sentence becomes false, and its file list under Develop when you add a file. It is the only documentation.
+- A PR description says what was tested and what was not, and no more. "N tests pass" is checked by running them.
 
 ## This fork
 
