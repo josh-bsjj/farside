@@ -458,6 +458,17 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   assert.ok(!existsSync(join(home, 'asked')) && !/is gone from/.test(none) && /Keychain/.test(none), 'no program, so no claim: ' + none);
 });
 
+test('the login agent never touches launchd, or writes its file, unless HOME is the account\'s real home', t => {
+  // launchctl ignores HOME, so a fake HOME alone would reach the live job. Here launchctl is a stand-in that notes its calls.
+  const home = mkdtempSync(join(tmpdir(), 'sidecar-agent-')), calls = join(home, 'calls'), stub = join(home, 'launchctl'), plist = join(home, 'Library/LaunchAgents/local.sidecar.chat.push.plist');
+  t.after(() => rmSync(home, { recursive:true, force:true }));
+  writeFileSync(stub, `#!/bin/sh\necho "$@" >> "${calls}"\n`, { mode:0o700 });
+  mkdirSync(join(home, 'Library/LaunchAgents'), { recursive:true }); writeFileSync(plist, 'old');
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `import { agent } from ${JSON.stringify(join(process.cwd(), 'Mac/push.mjs'))};
+    console.log(JSON.stringify([agent.start('/bin/sh', '/x/watch.mjs'), agent.stop() ?? null]));`], { env:{ HOME:home, PATH:process.env.PATH, FARSIDE_LAUNCHCTL:stub }, encoding:'utf8' });
+  assert.deepEqual([JSON.parse(out), existsSync(calls), readFileSync(plist, 'utf8')], [[false, null], false, 'old'], 'no launchctl call, and the file was neither written nor removed');
+});
+
 test('Aside asking for an app, or for your mouse and keyboard, is a plain approval that names neither', async t => {
   const m = mac(t), a = aside(t, m.root), { got, apns } = await apple(t), w = watcher(m);
   subscribe(m.file, m.id('phone'), wish(), jobs(), Date.now() - 60_000);

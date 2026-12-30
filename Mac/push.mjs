@@ -7,9 +7,9 @@
 // `conversation`, an HMAC of the session's ID with `secret`: only that app, or this Mac when it asks, can tell what they mean.
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:http2';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Problem } from './aside.mjs';
 import { load, update } from './devices.mjs';
@@ -43,9 +43,13 @@ export function configuration(file) {
 // launchd's side, which tests replace.
 const label = 'local.sidecar.chat.push', domain = 'gui/' + process.getuid();
 const plist = join(homedir(), 'Library/LaunchAgents', label + '.plist');
-const launchctl = (...args) => spawnSync('/bin/launchctl', args, { stdio:'ignore', timeout:5000 }).status === 0;
+const LAUNCHCTL = process.env.FARSIDE_LAUNCHCTL || '/bin/launchctl'; // the tests point this at a stand-in
+const launchctl = (...args) => spawnSync(LAUNCHCTL, args, { stdio:'ignore', timeout:5000 }).status === 0;
+// launchctl ignores HOME, so a process with another HOME (a test, a stray environment) would still reach the real job.
+const ownHome = () => { try { return realpathSync(homedir()) === realpathSync(userInfo().homedir); } catch { return false; } };
 export const agent = {
   start(program, script) {
+    if (!ownHome()) return false;
     mkdirSync(dirname(plist), { recursive:true });
     const node = process.argv0.startsWith('/') ? process.argv0 : process.execPath;
     const job = { Label:label, ProgramArguments:[program, 'run', node, script], RunAtLoad:true, KeepAlive:{ SuccessfulExit:false }, ThrottleInterval:30,
@@ -55,6 +59,7 @@ export const agent = {
     return launchctl('bootstrap', domain, plist);
   },
   stop() {
+    if (!ownHome()) return;
     if (!existsSync(plist)) return;
     rmSync(plist, { force:true }); // first: the watcher may be the one asking, and the next line ends it
     launchctl('bootout', `${domain}/${label}`);
