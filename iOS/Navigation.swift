@@ -2,7 +2,20 @@ import SwiftUI
 
 /// Where you are in the app. It belongs to no Mac: showing another one keeps the tab, and nothing of the last one's.
 @MainActor @Observable final class Navigation {
-    enum Tab: Hashable { case sessions, routines, memory, settings }
+    enum Tab: Hashable, CaseIterable {
+        case sessions, routines, memory, settings
+        var title: String {
+            switch self { case .sessions: "Sessions"; case .routines: "Routines"; case .memory: "Memory"; case .settings: "Settings" }
+        }
+        var symbol: String {
+            switch self {
+            case .sessions: "bubble.left.and.bubble.right"
+            case .routines: "clock.arrow.circlepath"
+            case .memory: "brain"
+            case .settings: "gearshape"
+            }
+        }
+    }
     enum Setting: Hashable { case macs, notifications, app }
     var tab = Tab.sessions
     var settings: [Setting] = []
@@ -77,6 +90,7 @@ struct SettingsView: View {
                 } footer: { Text("You will need to pair again to see its sessions here. Your other Macs stay paired.") }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .toolbar { SidebarButton() }
             .navigationDestination(for: Navigation.Setting.self) { setting in
                 Group {
                     switch setting {

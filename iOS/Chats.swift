@@ -46,25 +46,27 @@ struct Chats: View {
     }
 
     var body: some View {
-        // The system decides what the tabs look like: a bar at the bottom of an iPhone or a narrow window, a sidebar you can
-        // close on an iPad. Every tab is this Mac's: another Mac makes all of them anew.
+        // One tab view at every width, so nothing in a tab starts anew when the window changes. The system draws its bar at the
+        // bottom of an iPhone or a narrow window. A wide one hides it and has the sidebar. Every tab is this Mac's: another Mac
+        // makes all of them anew.
         @Bindable var navigation = navigation
-        TabView(selection: $navigation.tab) {
-            Tab("Sessions", systemImage: "bubble.left.and.bubble.right", value: Navigation.Tab.sessions) { sessions }
-            Tab("Routines", systemImage: "clock.arrow.circlepath", value: Navigation.Tab.routines) {
-                Routines(api: store.api) { run in
-                    store.routineRuns.insert(run)
-                    inSessions { store.show(run) }
-                }.environment(\.place, .tab)
+        SidebarLayout(navigation: navigation, edgeIsFree: edgeIsFree) {
+            TabView(selection: $navigation.tab) {
+                Tab(Navigation.Tab.sessions.title, systemImage: Navigation.Tab.sessions.symbol, value: .sessions) { sessions }
+                tab(.routines) {
+                    Routines(api: store.api) { run in
+                        store.routineRuns.insert(run)
+                        inSessions { store.show(run) }
+                    }
+                }
+                tab(.memory) { MemorySearch(api: store.api) }
+                tab(.settings) {
+                    SettingsView(macs: macs, mac: mac, push: push, remove: { Self.forget($0, macs, reach, push) },
+                                 disconnect: { showDisconnectConfirmation = true }, navigation: navigation)
+                }
             }
-            Tab("Memory", systemImage: "brain", value: Navigation.Tab.memory) { MemorySearch(api: store.api).environment(\.place, .tab) }
-            Tab("Settings", systemImage: "gearshape", value: Navigation.Tab.settings) {
-                SettingsView(macs: macs, mac: mac, push: push, remove: { Self.forget($0, macs, reach, push) },
-                             disconnect: { showDisconnectConfirmation = true }, navigation: navigation)
-            }
+            .tabViewStyle(.tabBarOnly)
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .defaultAdaptableTabBarPlacement(.sidebar)
         .onChange(of: isSideBySide, initial: true) { store.sideBySide = isSideBySide }
         .tint(Color.ink)
         .confirmationDialog(
@@ -125,6 +127,23 @@ struct Chats: View {
         }
     }
 
+    // Sessions says so on each of its screens: said around them, it would outdo the conversation's own.
+    private var bar: Visibility { width == .regular ? .hidden : .automatic }
+
+    private func tab(_ tab: Navigation.Tab, @ViewBuilder content: () -> some View) -> some TabContent<Navigation.Tab> {
+        Tab(tab.title, systemImage: tab.symbol, value: tab) {
+            content().environment(\.place, .tab).toolbarVisibility(bar, for: .tabBar)
+        }
+    }
+
+    private var edgeIsFree: Bool {
+        switch navigation.tab {
+        case .sessions: isSideBySide || store.path.isEmpty
+        case .settings: navigation.settings.isEmpty
+        case .routines, .memory: true
+        }
+    }
+
     // Another tab first: a conversation that opens during the change keeps the bar at the bottom.
     private func inSessions(_ show: @escaping () -> Void) {
         guard navigation.tab != .sessions else { return show() }
@@ -132,8 +151,8 @@ struct Chats: View {
         Task { try? await Task.sleep(for: .milliseconds(80)); show() }
     }
 
-    // The list next to the open conversation needs regular width and room for both: an open sidebar can take it. What is open
-    // is in the store, so it stays when that changes. Two columns, not a split view: that would bring a second sidebar.
+    // The list next to the open conversation needs regular width and room for both. What is open is in the store, so it stays
+    // when that changes. Two columns, not a split view: that would bring a second sidebar.
     private var isSideBySide: Bool { width == .regular && (room == 0 || room >= 680) }
     private var sessions: some View {
         Group {
@@ -141,7 +160,7 @@ struct Chats: View {
                 HStack(spacing: 0) {
                     NavigationStack { list }.frame(width: min(360, max(300, room * 0.38)))
                     Divider().ignoresSafeArea()
-                    NavigationStack(path: $store.path) { NothingOpen(store: store).navigationDestination(for: ChatRoute.self, destination: screen) }
+                    NavigationStack(path: $store.path) { NothingOpen(store: store).toolbarVisibility(bar, for: .tabBar).navigationDestination(for: ChatRoute.self, destination: screen) }
                 }
             } else {
                 NavigationStack(path: $store.path) { list.navigationDestination(for: ChatRoute.self, destination: screen) }
@@ -159,17 +178,17 @@ struct Chats: View {
                 store.askNewChat()
             },
             switcher: MacSwitcher(macs: macs, mac: mac) { navigation.open(.macs) }
-        )
+        ).toolbarVisibility(bar, for: .tabBar)
     }
 
     // An identity for each: next to the list, one conversation takes another's place, and must not keep its scroll
     // position or its live pictures.
     @ViewBuilder private func screen(_ route: ChatRoute) -> some View {
         switch route {
-        // A conversation has the whole screen: the bar at the bottom comes back with the list. Beside a sidebar there is none.
-        case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route).toolbarVisibility(width == .regular ? .automatic : .hidden, for: .tabBar)
-        case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route).toolbarVisibility(width == .regular ? .automatic : .hidden, for: .tabBar)
-        case .archived: ArchivedSessionsView(store: store)
+        // A conversation has the whole screen: the bar at the bottom comes back with the list.
+        case .chat(let chatID): ChatDetailView(store: store, chatID: chatID).id(route).toolbarVisibility(.hidden, for: .tabBar)
+        case .newChat(let draftID): NewChatView(store: store, draftID: draftID).id(route).toolbarVisibility(.hidden, for: .tabBar)
+        case .archived: ArchivedSessionsView(store: store).toolbarVisibility(bar, for: .tabBar)
         }
     }
 
@@ -1381,6 +1400,7 @@ private struct SessionListView: View {
         .navigationTitle(pastArt ? "Sessions" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            SidebarButton()
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refreshSessions(userInitiated: true) } }

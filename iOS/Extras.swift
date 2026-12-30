@@ -691,7 +691,7 @@ struct Routines: View {
             .navigationTitle("Routines")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if place == .sheet { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                if place == .sheet { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } } else { SidebarButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await load() } } label: {
                         Image(systemName: "arrow.clockwise")
@@ -977,7 +977,7 @@ struct MemorySearch: View {
                 search?.cancel(); search = Task { await run() }
             }
             .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if place == .sheet { Button("Done") { dismiss() } } }
+            .toolbar { if place == .sheet { ToolbarItem { Button("Done") { dismiss() } } } else { SidebarButton() } }
         }
         .tint(Color.ink)
     }

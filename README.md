@@ -73,7 +73,7 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 ## Features
 
 **Getting around**
-- Four tabs: **Sessions**, **Routines**, **Memory** and **Settings**. On an iPhone, and in a narrow iPad window, they are a bar at the bottom, which makes room for an open conversation. On an iPad they are a sidebar you can close.
+- Four tabs: **Sessions**, **Routines**, **Memory** and **Settings**. On an iPhone, and in a narrow iPad window, they are a bar at the bottom, which makes room for an open conversation. On an iPad they are a sidebar that slides away: use the button at the top left, or swipe in from the left edge, to bring it back. In portrait it slides over the sessions.
 - With two or more Macs, the one whose sessions you see is next to the title: tap it for the others and how each is reached. With one, it is under Settings. ••• has Refresh, Projects, Watch a Tab and Archived. **Settings** has your Macs, notifications, updates, Connect from Anywhere and Disconnect.
 - Changing tabs keeps what you had open. All four show the same Mac.
 
@@ -88,7 +88,7 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - The app icon counts unread sessions. By default Farside has no notifications while it is closed: a free Apple ID can't use Apple's push service. With a paid Apple Developer membership you can set up [alerts](#alerts).
 
 **iPad**
-- In landscape, and in any window with room for both, the session list stays next to the open conversation. With the sidebar open in portrait there is room for one: close it, or go back, for the list. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
+- In landscape, and in any window with room for both, the session list stays next to the open conversation. In a narrow window (Split View, Slide Over, Stage Manager) Farside looks as it does on an iPhone. The open session and your drafts stay when a window changes width.
 - With a keyboard: ⌘N starts a session, ⌘↩ sends.
 - Farside has one window. **Update from Mac** and auto-renew install it on the one device chosen in `AutoRenew.command`, so install and renew it on an iPad from Xcode, or with `FARSIDE_DEVICE` set to the iPad.
 
