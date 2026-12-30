@@ -19,6 +19,7 @@ final class Memory: Secrets {
 
     @MainActor static func main() async throws {
         try storage()
+        try leftovers()
         ways()
         try await watching()
         let lines = [readLine()!, readLine()!]
@@ -127,6 +128,35 @@ final class Memory: Secrets {
         macs.remove(a.pin)
         check(macs.unsaved == nil && macs.all.isEmpty && open().all.isEmpty && open().current == nil, "the last one")
         Route.forget(b.pin)
+    }
+
+    // The old items can't be deleted after the move: they must never bring back a Mac you removed, or an access you replaced.
+    @MainActor static func leftovers() throws {
+        let name = "farside-macs-test-\(UUID().uuidString)", defaults = UserDefaults(suiteName: name)!
+        let folder = URL.temporaryDirectory.appending(path: name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        let a = API(hosts: ["10.0.0.2"], port: 47518, pin: String(repeating: "a", count: 64), code: "token-a"), secrets = Memory()
+        func open() -> Macs { Macs(secrets: secrets, defaults: defaults, caches: folder) }
+        func legacy() throws { secrets.items = ["paired-mac": try JSONEncoder().encode(a), "anywhere": Data("tunnel keys".utf8)] }
+
+        // Removed after a move that couldn't delete: it stays removed.
+        try legacy(); secrets.failDeletes = true
+        var macs = open()
+        check(macs.all.count == 1 && macs.unsaved != nil && secrets.items["paired-mac"] != nil, "a move that couldn't delete the old items says so")
+        secrets.failDeletes = false
+        macs.remove(a.pin)
+        check(secrets.items.isEmpty && open().all.isEmpty, "a removed Mac doesn't come back from the old items")
+        // Paired again after such a move: the new access stays.
+        try legacy(); secrets.failDeletes = true
+        macs = open()
+        secrets.failDeletes = false
+        try macs.add(API(hosts: a.hosts, port: a.port, pin: a.pin, code: "token-new"))
+        check(secrets.items["paired-mac"] == nil && secrets.items["anywhere"] == nil, "pairing again ends the old items")
+        check(open().current?.api.code == "token-new", "and the old access doesn't replace the new one")
+        // A leftover that can't be deleted yet is tried again, and the Mac stays.
+        try legacy(); secrets.failDeletes = true; _ = open(); secrets.failDeletes = false
+        check(open().all.count == 1 && secrets.items["paired-mac"] == nil && open().unsaved == nil, "the next launch finishes the move")
     }
 
     // Which network carries a connection, from made-up interfaces.
