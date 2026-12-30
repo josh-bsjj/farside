@@ -973,6 +973,22 @@ test('pairing for another Mac account ends the dropped devices\' tunnels and key
   assert.deepEqual([load(file).devices.length, [...fake.jobs.keys()], existsSync(key)], [0, [], false]);
 });
 
+test('the login agents are never started, restarted or stopped from a home folder that is not the account\'s own', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-home-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  // launchctl ignores HOME, so a recording stub takes its place here: the real one must never run in this test.
+  const stub = join(dir,'launchctl'), log = join(dir,'calls'), home = join(dir,'home'), name = 'local.sidecar.chat.remote.' + '1'.repeat(16);
+  const plist = join(home,'Library/LaunchAgents',name + '.plist');
+  writeFileSync(stub, `#!/bin/sh\necho "$@" >> '${log}'\n`, {mode:0o755});
+  mkdirSync(join(home,'Library/LaunchAgents'), {recursive:true});
+  writeFileSync(plist, 'kept');
+  const script = `import { agent } from ${JSON.stringify(join(process.cwd(),'Mac/remote.mjs'))};
+    process.stdout.write(JSON.stringify([agent.start(${JSON.stringify(name)}, '/nowhere/SidecarTunnel', '/nowhere/key.json'), agent.restart(${JSON.stringify(name)}), agent.stop(${JSON.stringify(name)}) ?? null]));`;
+  const out = execFileSync(process.execPath, ['--input-type=module','-e',script], {env:{PATH:process.env.PATH,HOME:home,FARSIDE_LAUNCHCTL:stub},encoding:'utf8'});
+  assert.deepEqual([JSON.parse(out), existsSync(log) ? readFileSync(log,'utf8') : '', existsSync(plist) ? readFileSync(plist,'utf8') : 'gone'], [[false, false, null], '', 'kept'],
+    'no launchctl call, and the plist is neither rewritten nor removed');
+});
+
 test('tidying up never takes the key or the job of a device that is just turning it on', t => {
   const dir = mkdtempSync(join(tmpdir(),'sidecar-tidy-'));
   t.after(() => rmSync(dir,{recursive:true}));
