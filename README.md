@@ -123,7 +123,8 @@ With [Connect from Anywhere](#connect-from-anywhere) on, the same HTTPS connecti
 - Links: sources the session cited, other sources, tabs it opened, and other links in messages. Open them on the phone or on the Mac.
 
 **Routines** (the Routines tab)
-- Your scheduled Aside routines: schedule, status, next run, and a link to the last run.
+- Your scheduled Aside routines, grouped by when they run next, with schedules in words ("Every Monday at 9:00 AM until Mar 29").
+- Filter by upcoming, repeating, one time, failed, paused or finished, or search. Tap one for what it does and its last run.
 
 **Memory** (the Memory tab)
 - Search what Aside remembers. Needs Memory turned on in Aside.
@@ -362,6 +363,7 @@ Farside/
 │   ├── Push.swift        alerts, with PushView.swift (the Notifications screen)
 │   ├── Projects.swift    projects by ID, with ProjectsView.swift
 │   ├── Extras.swift      outputs, links, routines, memory search
+│   ├── Schedule.swift    routine schedules in words, groups and filters
 │   ├── AppUpdates.swift  the Farside App screen: signing, updates
 │   ├── AppUpdate.swift   Update on iPhone: signed manifest, download, checks
 │   ├── PhoneResign.swift Re-sign on iPhone

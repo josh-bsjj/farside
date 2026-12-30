@@ -875,7 +875,7 @@ private actor Samples {
             data = try JSONEncoder().encode([
                 Routine(id: "r1", name: "Morning briefing",
                         prompt: "Check transit alerts and weather for Kyoto, then summarize any changes for today’s itinerary.",
-                        schedule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0", status: "active",
+                        schedule: "DTSTART;TZID=\(TimeZone.current.identifier):20260105T090000\nRRULE:FREQ=DAILY", status: "active",
                         nextRunAt: Date.now.addingTimeInterval(14_400).ISO8601Format(),
                         lastRun: .init(id: "one", status: "idle", updatedAt: Date.now.addingTimeInterval(-72_000).ISO8601Format()),
                         runs: 14),
@@ -893,7 +893,7 @@ private actor Samples {
                         runs: 6),
                 Routine(id: "r4", name: "Spring trip checklist",
                         prompt: "Verify hotel reservations and museum entry windows before departure.",
-                        schedule: nil, status: "completed",
+                        schedule: "DTSTART;TZID=\(TimeZone.current.identifier):20260302T100000\nRRULE:FREQ=DAILY;COUNT=1", status: "completed",
                         nextRunAt: nil, lastRun: nil, runs: 1)
             ])
         case "open": throw ConnectionError("Sample mode cannot open pages on your Mac.")

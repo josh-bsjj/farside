@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		022C0F1E1E8D5C994F5D2B0E /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA88655346E4D5CAC5AE6C06 /* ProjectsView.swift */; };
+		1529BFD01B7BC6D04AC95951 /* Schedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE8055ADE3E3E908E888BA06 /* Schedule.swift */; };
 		1571394A8E63E936F4E8B640 /* Projects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1963C25A48F5D209F6F864B7 /* Projects.swift */; };
 		272D571332C4507D7216CC7E /* Extras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC0E4401FEDF4D1E7F50F84 /* Extras.swift */; };
 		2C99ABF482A26AF191413029 /* LiveTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = B43F8351A9855E91863C60B3 /* LiveTabs.swift */; };
@@ -50,6 +51,7 @@
 		AAD198587A393093731DCC21 /* Push.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Push.entitlements; sourceTree = "<group>"; };
 		B43F8351A9855E91863C60B3 /* LiveTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTabs.swift; sourceTree = "<group>"; };
 		BCD4CD823853AD4685D794B4 /* Chats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chats.swift; sourceTree = "<group>"; };
+		BE8055ADE3E3E908E888BA06 /* Schedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Schedule.swift; sourceTree = "<group>"; };
 		CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPhotos.swift; sourceTree = "<group>"; };
 		D5A7A6BFB91833220B1EB782 /* AppUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdate.swift; sourceTree = "<group>"; };
 		DA88655346E4D5CAC5AE6C06 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
@@ -83,6 +85,7 @@
 				6ECF292CC5E6F50651E83F84 /* PushView.swift */,
 				6E3957FEF61D2047B4DCDB24 /* Reach.swift */,
 				2E5B5A4B25C9B5D4CDF99E44 /* Remote.swift */,
+				BE8055ADE3E3E908E888BA06 /* Schedule.swift */,
 				CA5CDFDDBCD02848064272D5 /* SessionPhotos.swift */,
 			);
 			path = iOS;
@@ -216,6 +219,7 @@
 				D57A2FDAE69FD11A36D675B8 /* PushView.swift in Sources */,
 				E42866077464B70EF9CEDA97 /* Reach.swift in Sources */,
 				812C3AFEE843DD5CB3EE8D6D /* Remote.swift in Sources */,
+				1529BFD01B7BC6D04AC95951 /* Schedule.swift in Sources */,
 				3E5A08799C57A6CC2993027E /* SessionPhotos.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
