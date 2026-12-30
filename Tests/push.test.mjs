@@ -342,6 +342,7 @@ test('a test alert says what Apple said, and never that it arrived', async t => 
   assert.deepEqual([got.length, got[0].body.aps.alert.body, got[0].body.farside.conversation, info(m.file, id).last.status], [1, 'This is a test from your Mac.', undefined, 'accepted']);
   assert.throws(() => askTest(m.file, id), /half a minute/, 'also once it was sent');
   subscribe(m.file, id, mine, jobs()); assert.throws(() => askTest(m.file, id), /half a minute/, 'and after signing up again');
+  unsubscribe(m.file, id, jobs()); subscribe(m.file, id, mine, jobs()); assert.throws(() => askTest(m.file, id), /half a minute/, 'and after turning alerts off and on');
   askTest(m.file, id, Date.now() + 31_000); update(m.file, s => { s.devices[0].push.test.at = Date.now(); }); await w.both(apns);
   writeFileSync(join(m.dir, 'push-state.json'), JSON.stringify({ ...w.state, alive:Date.now() }));
   assert.deepEqual([info(m.file, id).last.status, info(m.file, id).problem], ['refused', 'key']);

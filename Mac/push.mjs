@@ -113,7 +113,7 @@ export function subscribe(file, device, wish, jobs = agent, now = Date.now()) {
     const old = me.push;
     // The same device and secret: it keeps what it was already told. `since`: nothing from before you turned it on.
     me.push = { token, topic, environment, route, secret, at:now, since:old?.secret === secret ? old.since : now,
-      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last }, ...old?.tested && { tested:old.tested } };
+      events:Object.fromEntries(Object.entries(EVENTS).map(([k, [on]]) => [k, events[k] ?? on])), ...old?.secret === secret && old.last && { last:old.last } };
   });
   if (saved === false) throw new Problem('This device is no longer paired with your Mac.');
   if (!syncWatcher(file, jobs)) throw new Problem('macOS didn’t start the alerts on your Mac. Try again.');
@@ -130,8 +130,8 @@ export function askTest(file, device, now = Date.now()) {
   const asked = update(file, state => {
     const me = state.devices.find(d => d.id === device);
     if (!me?.push) return false;
-    if (now - (me.push.tested ?? 0) < 30_000) throw new Problem('A test just went out. Wait half a minute.');
-    me.push.tested = now; // stays after it was sent
+    if (now - (me.pushTested ?? 0) < 30_000) throw new Problem('A test just went out. Wait half a minute.');
+    me.pushTested = now; // on the device, not in `push`: turning alerts off and on, or a dead token, must not clear it
     me.push.test = { id:randomUUID(), at:now };
   });
   if (asked === false) throw new Problem('Turn alerts on for this Mac first.');
