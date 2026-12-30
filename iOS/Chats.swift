@@ -796,9 +796,8 @@ private final class ChatsStore {
             if !AppUpdate.shared.hasSession { Task { await AppUpdate.shared.refresh(api: api) } }
             hasLoadedSessions = true
             (listedAt, listFailed) = (.now, false)
-            // The first time, and when a session is in a project the list doesn't have, or has under another name.
-            if projects == nil && projectsError == nil || projects.map({ list in sessions.contains { chat in
-                chat.projectID != nil && !list.contains { $0.id == chat.projectID && $0.name == chat.project } } }) == true { Task { await refreshProjects() } }
+            // The first time, after a failure once sessions carry IDs, and when a session is in a project the list doesn't have, or has under another name.
+            if ProjectList.needsFetch(projects, failed: projectsError != nil, sessions: sessions) { Task { await refreshProjects() } }
             sessionsError = nil
             backgroundSyncIssue = nil
             backgroundFailures = 0
