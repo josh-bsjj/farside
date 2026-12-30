@@ -425,7 +425,7 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   const key = join(home, 'AuthKey_KEY0000001.p8');
   writeFileSync(key, PEM); writeFileSync(join(home, 'rsa.p8'), generateKeyPairSync('rsa', { modulusLength:2048 }).privateKey.export({ type:'pkcs8', format:'pem' }));
   const go = (...answers) => new Promise(done => {
-    const child = spawn(process.execPath, [join(pkg, 'setup.mjs'), 'notifications'], { env:{ HOME:home } });
+    const child = spawn(process.execPath, [join(pkg, 'setup.mjs'), 'notifications', ...go.mode ? [go.mode] : []], { env:{ HOME:home } });
     let out = '', seen = 0;
     const hear = d => { out += d; if (out.endsWith(': ') && out.length > seen) { seen = out.length; child.stdin.write((answers.shift() ?? '') + '\n'); } };
     child.stdout.on('data', hear); child.stderr.on('data', d => { out += d; });
@@ -448,6 +448,14 @@ test('Notifications.command keeps the key out of files and words, and "off" remo
   assert.match((await go('off')).out, /off for all devices/);
   assert.deepEqual([existsSync(settings), existsSync(join(dir, 'SidecarPush')), load(file).devices[0].push, load(file).devices.length], [false, false, undefined, 1], 'the pairing stays');
   assert.match(readFileSync(join(home, 'asked'), 'utf8'), /remove/);
+  // The installed copy is gone but the key may not be: the bundled one removes it, and nothing says so unless it ran.
+  assert.match((await go(key, '', 'TEAM000001', 'com.example.farside', '')).out, /Set up\./);
+  rmSync(join(dir, 'SidecarPush')); rmSync(join(home, 'asked')); go.mode = 'off';
+  assert.match((await go()).out, /key is gone from this Mac’s Keychain/);
+  assert.equal(readFileSync(join(home, 'asked'), 'utf8'), 'remove 0\n', 'the bundled program was asked');
+  rmSync(join(pkg, 'SidecarPush')); rmSync(join(home, 'asked'), { force:true });
+  const none = (await go()).out;
+  assert.ok(!existsSync(join(home, 'asked')) && !/is gone from/.test(none) && /Keychain/.test(none), 'no program, so no claim: ' + none);
 });
 
 test('Aside asking for an app, or for your mouse and keyboard, is a plain approval that names neither', async t => {
