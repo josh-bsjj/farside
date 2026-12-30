@@ -37,6 +37,7 @@ final class Memory: Secrets {
         let alert = PushAlert(info(two.route, two.conversation("same-id")))!
         check(alert.mac(in: macs)?.id == "bbbb", "from B, whichever Mac is on screen")
         check(alert.isInView(macs: macs, shown: "bbbb", session: "same-id"), "quiet: you are looking at it")
+        check(!alert.isInView(macs: macs, shown: "bbbb", session: "same-id", onSessions: false), "shown: the session is open, but another tab is in front")
         check(!alert.isInView(macs: macs, shown: "aaaa", session: "same-id"), "not for the other Mac's session with that ID")
         check(!alert.isInView(macs: macs, shown: "bbbb", session: "other") && !alert.isInView(macs: macs, shown: "bbbb", session: nil) && !alert.isInView(macs: macs, shown: nil, session: nil), "shown otherwise")
         let test = PushAlert(info(one.route, nil))!

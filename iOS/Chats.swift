@@ -41,6 +41,7 @@ struct Chats: View {
         reach.forget(mac.id)
         AppUpdate.shared.forget(mac: mac.id)
         Remote.forget(mac.id)
+        Alerts.forget(mac.id)
         macs.remove(mac.id)
     }
 
@@ -846,9 +847,8 @@ private final class ChatsStore {
             if !AppUpdate.shared.hasSession { Task { await AppUpdate.shared.refresh(api: api) } }
             hasLoadedSessions = true
             (listedAt, listFailed) = (.now, false)
-            // The first time, and when a session is in a project the list doesn't have, or has under another name.
-            if projects == nil && projectsError == nil || projects.map({ list in sessions.contains { chat in
-                chat.projectID != nil && !list.contains { $0.id == chat.projectID && $0.name == chat.project } } }) == true { Task { await refreshProjects() } }
+            // The first time, after a failure once sessions carry IDs, and when a session is in a project the list doesn't have, or has under another name.
+            if ProjectList.needsFetch(projects, failed: projectsError != nil, sessions: sessions) { Task { await refreshProjects() } }
             sessionsError = nil
             backgroundSyncIssue = nil
             backgroundFailures = 0
@@ -2967,6 +2967,15 @@ private struct ChatDetailView: View {
 @MainActor
 private enum Alerts {
     private static var asked = false
+
+    /// A removed Mac's notices stay on the lock screen otherwise, with its session titles and replies.
+    static func forget(_ mac: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { shown in
+            let ids = Macs.notices(of: mac, in: shown.map { ($0.request.identifier, $0.request.content.userInfo["mac"] as? String) })
+            center.removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
 
     // unread: nil for a Mac that isn't on screen. The badge counts the one that is.
     static func update(sessions: [Chat], before: [String: ChatStatusKind], unread: Int?, mac: String) {

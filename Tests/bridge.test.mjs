@@ -910,6 +910,23 @@ test('an older helper\'s pairing becomes the first device in place: same token, 
   assert.deepEqual([[...fake.jobs.keys()], existsSync(join(dir,'tunnels',id + '.json')), existsSync(file + '.single')], [[], false, false], 'nothing of a removed device is left');
 });
 
+test('pairing the same device again takes its replaced token out of the kept older file too', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-repair-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), pem = identity(['127.0.0.1']), {createHash} = await import('node:crypto');
+  const token = 'old-token', hash = createHash('sha256').update(token).digest('hex'), install = randomUUID();
+  writeFileSync(file, JSON.stringify({hosts:['127.0.0.1'],pin:'fixture',account:'demo',code:null,until:0,access:hash,seen:[],remote:{key:'ef'.repeat(32),id:'12'.repeat(32),phone:'ab'.repeat(32)}}));
+  const server = await serve(pem,[{host:'127.0.0.1',port:0}],file, async ({action}) => action, 5000, {on:() => ({}), off:() => {}});
+  t.after(server.close);
+  const call = caller(server, pem);
+  await call('/chat',token,{action:'stop',nonce:randomUUID()},{'X-Farside-Device':install});
+  assert.ok(existsSync(file + '.single'), 'kept for going back');
+  const fresh = (await call('/pair',invite(file,['127.0.0.1'],'fixture','demo').code,{},{'X-Farside-Device':install})).data.access;
+  assert.ok(!existsSync(file + '.single'), 'the replaced token and key are not kept');
+  assert.equal((await call('/chat',token)).status, 401);
+  assert.equal((await call('/chat',fresh)).status, 200);
+});
+
 // One request to a helper on loopback.
 function caller(server, pem) {
   return (path, secret, input = {action:'sessions'}, headers = {}) => new Promise((resolve,reject) => {
@@ -942,6 +959,34 @@ test('the kept older file loses its key when that way in ends, and goes with its
   assert.equal(statSync(file + '.single').mode & 0o777, 0o600);
   invite(file, ['10.0.0.2'], 'p', 'someone else');
   assert.ok(!existsSync(file + '.single'), 'another account');
+});
+
+test('pairing for another Mac account ends the dropped devices\' tunnels and keys at once', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-account-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  const file = join(dir,'pairing.json'), one = '1'.repeat(16), key = join(dir,'tunnels',one + '.json'), fake = fakeJobs();
+  writeFileSync(file, JSON.stringify({hosts:['10.0.0.2'],pin:'p',account:'me',devices:[{id:one,access:'a',seen:[],remote:{id:'m',phone:'p'}}]}));
+  mkdirSync(join(dir,'tunnels')); writeFileSync(key,'{"access":"on"}'); fake.jobs.set(`${LABEL}.${one}`, key);
+  invite(file, ['10.0.0.2'], 'p', 'me', 47518, fake);
+  assert.deepEqual([load(file).devices.length, [...fake.jobs.keys()], existsSync(key)], [1, [`${LABEL}.${one}`], true], 'the same account changes nothing');
+  invite(file, ['10.0.0.2'], 'p', 'someone else', 47518, fake);
+  assert.deepEqual([load(file).devices.length, [...fake.jobs.keys()], existsSync(key)], [0, [], false]);
+});
+
+test('the login agents are never started, restarted or stopped from a home folder that is not the account\'s own', t => {
+  const dir = mkdtempSync(join(tmpdir(),'sidecar-home-'));
+  t.after(() => rmSync(dir,{recursive:true}));
+  // launchctl ignores HOME, so a recording stub takes its place here: the real one must never run in this test.
+  const stub = join(dir,'launchctl'), log = join(dir,'calls'), home = join(dir,'home'), name = 'local.sidecar.chat.remote.' + '1'.repeat(16);
+  const plist = join(home,'Library/LaunchAgents',name + '.plist');
+  writeFileSync(stub, `#!/bin/sh\necho "$@" >> '${log}'\n`, {mode:0o755});
+  mkdirSync(join(home,'Library/LaunchAgents'), {recursive:true});
+  writeFileSync(plist, 'kept');
+  const script = `import { agent } from ${JSON.stringify(join(process.cwd(),'Mac/remote.mjs'))};
+    process.stdout.write(JSON.stringify([agent.start(${JSON.stringify(name)}, '/nowhere/SidecarTunnel', '/nowhere/key.json'), agent.restart(${JSON.stringify(name)}), agent.stop(${JSON.stringify(name)}) ?? null]));`;
+  const out = execFileSync(process.execPath, ['--input-type=module','-e',script], {env:{PATH:process.env.PATH,HOME:home,FARSIDE_LAUNCHCTL:stub},encoding:'utf8'});
+  assert.deepEqual([JSON.parse(out), existsSync(log) ? readFileSync(log,'utf8') : '', existsSync(plist) ? readFileSync(plist,'utf8') : 'gone'], [[false, false, null], '', 'kept'],
+    'no launchctl call, and the plist is neither rewritten nor removed');
 });
 
 test('tidying up never takes the key or the job of a device that is just turning it on', t => {
