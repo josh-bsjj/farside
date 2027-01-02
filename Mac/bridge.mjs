@@ -20,6 +20,13 @@ export function kind(ip) {
     return 'Wi-Fi / VPN';
 }
 
+// The name in System Settings, so an app paired with several Macs can tell them apart.
+let named;
+function macName() {
+  try { named ??= execFileSync('/usr/sbin/scutil', ['--get','ComputerName'], { encoding:'utf8', timeout:3000, stdio:['ignore','pipe','ignore'] }).trim(); } catch { /* none set */ }
+  return named || 'Mac';
+}
+
 const token = () => randomBytes(32).toString('base64url');
 const digest = s => createHash('sha256').update(s).digest('hex');
 function valid(auth, hash) {
@@ -168,7 +175,7 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       const input = JSON.parse(Buffer.concat(parts).toString());
       if (!input || typeof input.action !== 'string' || upload !== ['photoNew','photoResume','photoFork'].includes(input.action)) return reply(400, {});
       if (!paired(load(file))) return reply(401, {});
-      if (!['sessions','history','image','models','savesChats','tabs','skills','appStatus','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
+      if (!['sessions','history','image','models','savesChats','tabs','skills','appStatus','macInfo','outputs','file','links','tabView','videoStart','videoNext','routines','memory','archived','search','stepDetail'].includes(input.action)) {
         if (typeof input.nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.nonce)) return reply(400, {});
         let refused;
         update(file, now => {
@@ -184,6 +191,7 @@ export async function serve(pem, sockets, file, perform, idle = 12000, remote = 
       }
       // The app's own signing and updates: no Aside call, so they work while Aside is closed.
       if (input.action === 'appStatus') return reply(200, status());
+      if (input.action === 'macInfo') return reply(200, { name:macName() });
       if (input.action === 'updateApp') return reply(200, request());
       if (input.action === 'cloudSession') return reply(200, await cloudSession());
       if (input.action === 'remote') { // path: the phone's public key, or none to turn it off

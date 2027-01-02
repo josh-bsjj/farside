@@ -37,8 +37,10 @@ import Security
 
     private init() {}
 
-    /// Disconnect: this phone stops reading the Mac's update folder until it pairs again.
-    func forget() {
+    /// You removed a Mac: when the session came from it, this device stops reading its update folder. One channel is enough
+    /// for the app, so another Mac's stays as it is.
+    func forget(mac: String) {
+        guard UserDefaults.standard.string(forKey: Macs.updates) ?? mac == mac else { return }
         SessionStore.clear()
         hasSession = false
         available = nil
@@ -68,6 +70,7 @@ import Security
                   s.folder.range(of: "^[0-9a-f-]{36}$", options: .regularExpression) != nil,
                   !s.accessToken.isEmpty, !s.refreshToken.isEmpty else { throw ConnectionError("The Mac sent an unusable update session.") }
             try SessionStore.save(s)
+            UserDefaults.standard.set(api.pin, forKey: Macs.updates)
             hasSession = true
             error = nil
         } catch { if !quiet { self.error = error.localizedDescription } }

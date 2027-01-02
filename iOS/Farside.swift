@@ -1,30 +1,67 @@
 import SwiftUI
 import VisionKit
 import AVFoundation
+import UserNotifications
 
 @main struct Farside: App {
-    @State private var connection = Pairing.load()
+    @State private var macs: Macs
+    @State private var reach: Reach
+    private let taps: Taps
     @Environment(\.scenePhase) private var phase
     init() {
         Remote.prepare()
         (ThisDevice.id, ThisDevice.name) = (DeviceID.load(), UIDevice.current.name)
+        let macs = Macs(), reach = Reach(), taps = Taps(macs)
+        (_macs, _reach, self.taps) = (State(initialValue: macs), State(initialValue: reach), taps)
+        reach.returned = { Chats.returned($0) }
+        UNUserNotificationCenter.current().delegate = taps // before the launch ends, or a tap that starts the app is lost
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if let connection {
-                    Chats(api: connection) {
-                        Pairing.clear()
-                        Remote.forget()
-                        self.connection = nil
-                    }
+                if let mac = macs.current {
+                    // A new identity for each Mac, and for new access to the same one: no screen of one ever shows another's.
+                    Chats(mac: mac, macs: macs).id(mac.api)
+                } else if let problem = macs.problem {
+                    ContentUnavailableView {
+                        Label("Can’t Open Your Pairings", systemImage: "lock")
+                    } description: { Text(problem) } actions: { Button("Try Again") { macs.load() } }
                 } else {
-                    Welcome(connection: $connection)
+                    Welcome { try macs.add($0) } sample: { try? macs.add($0, keep: false) }
                 }
             }.tint(Color.ink)
-                .onChange(of: phase) { cover(phase == .background); Remote.phase(phase) }
+                .environment(reach)
+                .alert("Not Saved", isPresented: Binding(get: { macs.unsaved != nil }, set: { if !$0 { macs.unsaved = nil } }), presenting: macs.unsaved) { _ in
+                    Button("OK", role: .cancel) {}
+                } message: { Text($0) }
+                .alert("This Mac Isn’t Paired", isPresented: Binding(get: { macs.tapLost }, set: { macs.tapLost = $0 })) {
+                    Button("OK", role: .cancel) {}
+                } message: { Text("The notification came from a Mac you removed. Pair with it again to open its sessions.") }
+                .onChange(of: macs.selected, initial: true) { Remote.show(macs.selected) }
+                .onChange(of: phase, initial: true) { // also at launch: iOS can start the app already active
+                    cover(phase == .background); Remote.phase(phase)
+                    if phase == .active, macs.problem != nil { macs.load() }
+                    // Back on screen: every Mac at once, each on its own. The one on screen first, for its tunnel.
+                    if phase == .active {
+                        reach.watch { macs.all.map(\.api) }
+                        for mac in macs.all { reach.check(mac.api, quietly: true) }
+                    } else if phase == .background { reach.pause() }
+                }
         }
+    }
+}
+
+// Farside's own notices (Alerts in Chats.swift) name their Mac and session.
+private final class Taps: NSObject, UNUserNotificationCenterDelegate {
+    private let macs: Macs
+    init(_ macs: Macs) { self.macs = macs }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let mac = info["mac"] as? String, let session = info["session"] as? String else { return }
+        await macs.follow(Tap(mac: mac, session: session))
     }
 }
 
@@ -36,32 +73,6 @@ import AVFoundation
         let cover = UIView(frame: window.bounds)
         (cover.tag, cover.backgroundColor) = (47518, .systemBackground)
         window.addSubview(cover)
-    }
-}
-
-private enum Pairing {
-    static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "local.sidecar.chat.phone",
-         kSecAttrAccount as String: "paired-mac"]
-    }
-    static func load() -> API? {
-        var item: CFTypeRef?
-        var q = query
-        q[kSecReturnData as String] = true
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return try? JSONDecoder().decode(API.self, from: data)
-    }
-    static func clear() { SecItemDelete(query as CFDictionary) }
-    static func save(_ api: API) throws {
-        var q = query
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        q[kSecValueData as String] = try JSONEncoder().encode(api)
-        clear()
-        guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else {
-            throw ConnectionError("Couldn’t save this pairing. Restart pairing on the Mac.")
-        }
     }
 }
 
@@ -81,8 +92,10 @@ private enum DeviceID {
     }
 }
 
-private struct Welcome: View {
-    @Binding var connection: API?
+struct Welcome: View {
+    let paired: (API) throws -> Void
+    var sample: (API) -> Void = { _ in }   // the simulator's
+    var cancel: (() -> Void)?              // when you add another Mac
     @State private var scan = false
     @State private var busy = false
     @State private var error: String?
@@ -128,9 +141,12 @@ private struct Welcome: View {
                     }
                     .buttonStyle(.plain).font(.body.weight(.semibold)).frame(minHeight: 56).contentShape(Capsule())
                     .foregroundStyle(.black).glass(Capsule(), tint: .white, interactive: true, fill: .white).disabled(busy)
+                    if let cancel {
+                        Button("Cancel", action: cancel).frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(Color.glint).disabled(busy)
+                    }
                     #if targetEnvironment(simulator) && DEBUG
                     Button("Preview sample chats") {
-                        connection = API(hosts: [], port: 0, pin: "", code: "")
+                        sample(API(hosts: [], port: 0, pin: "sample-\(UUID().uuidString)", code: ""))
                     }.frame(maxWidth: .infinity, minHeight: 42).foregroundStyle(Color.glint)
                     #endif
                     Label("Only pair with your own Mac.", systemImage: "lock.fill")
@@ -154,9 +170,8 @@ private struct Welcome: View {
                         defer { busy = false }
                         do {
                             let api = try await API.pair(code)
-                            try Pairing.save(api)
-                            Remote.forget()
-                            connection = api
+                            Remote.forget(api.pin)
+                            try paired(api)
                         } catch { self.error = error.localizedDescription }
                     }
                 }
